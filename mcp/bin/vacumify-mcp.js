@@ -8,7 +8,7 @@ const readline = require('readline');
 const scanner = require('../lib/scanner');
 
 const SERVER_NAME = 'vacumify';
-const SERVER_VERSION = '1.2.3';
+const SERVER_VERSION = '1.3.0';
 const PROTOCOL_VERSION = '2024-11-05';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -19,31 +19,81 @@ if (process.argv.includes('install-skills') || process.argv.includes('--install-
       console.error(`Skills directory not found at ${skillsSource}`);
       process.exit(1);
     }
-    const destBase = path.join(os.homedir(), '.gemini', 'config', 'skills');
-    fs.mkdirSync(destBase, { recursive: true });
+
+    const home = os.homedir();
+    const targetFlagIdx = process.argv.findIndex((a) => a === '--target' || a.startsWith('--target='));
+    let requestedTarget = 'auto';
+    if (targetFlagIdx !== -1) {
+      const arg = process.argv[targetFlagIdx];
+      requestedTarget = arg.includes('=')
+        ? arg.split('=')[1].trim().toLowerCase()
+        : (process.argv[targetFlagIdx + 1] || 'auto').trim().toLowerCase();
+    }
+
+    const targets = [];
+    const antigravityBase = path.join(home, '.gemini', 'config', 'skills');
+    const claudeBase = path.join(home, '.claude', 'commands');
+    const cursorBase = path.join(home, '.cursor', 'commands');
+
+    if (requestedTarget === 'all') {
+      targets.push({ name: 'Antigravity', mode: 'skill-dir', dir: antigravityBase });
+      targets.push({ name: 'Claude Code', mode: 'command-md', dir: claudeBase });
+      targets.push({ name: 'Cursor', mode: 'command-md', dir: cursorBase });
+    } else if (requestedTarget === 'antigravity') {
+      targets.push({ name: 'Antigravity', mode: 'skill-dir', dir: antigravityBase });
+    } else if (requestedTarget === 'claude') {
+      targets.push({ name: 'Claude Code', mode: 'command-md', dir: claudeBase });
+    } else if (requestedTarget === 'cursor') {
+      targets.push({ name: 'Cursor', mode: 'command-md', dir: cursorBase });
+    } else {
+      // Auto-detect installed agent environments
+      if (fs.existsSync(path.join(home, '.gemini'))) {
+        targets.push({ name: 'Antigravity', mode: 'skill-dir', dir: antigravityBase });
+      }
+      if (fs.existsSync(path.join(home, '.claude'))) {
+        targets.push({ name: 'Claude Code', mode: 'command-md', dir: claudeBase });
+      }
+      if (fs.existsSync(path.join(home, '.cursor'))) {
+        targets.push({ name: 'Cursor', mode: 'command-md', dir: cursorBase });
+      }
+      if (targets.length === 0) {
+        targets.push({ name: 'Antigravity', mode: 'skill-dir', dir: antigravityBase });
+      }
+    }
 
     const skillFolders = fs.readdirSync(skillsSource, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => d.name);
 
-    for (const folder of skillFolders) {
-      const srcFolder = path.join(skillsSource, folder);
-      const destFolder = path.join(destBase, folder);
-      fs.mkdirSync(destFolder, { recursive: true });
-      const srcSkillMd = path.join(srcFolder, 'SKILL.md');
-      if (fs.existsSync(srcSkillMd)) {
-        fs.copyFileSync(srcSkillMd, path.join(destFolder, 'SKILL.md'));
+    const stripFrontmatter = (md) => md.replace(/^---[\s\S]*?---\r?\n+/, '').trimStart();
+
+    for (const t of targets) {
+      fs.mkdirSync(t.dir, { recursive: true });
+      for (const folder of skillFolders) {
+        const srcSkillMd = path.join(skillsSource, folder, 'SKILL.md');
+        if (!fs.existsSync(srcSkillMd)) continue;
+        if (t.mode === 'skill-dir') {
+          const destFolder = path.join(t.dir, folder);
+          fs.mkdirSync(destFolder, { recursive: true });
+          fs.copyFileSync(srcSkillMd, path.join(destFolder, 'SKILL.md'));
+        } else {
+          const raw = fs.readFileSync(srcSkillMd, 'utf8');
+          fs.writeFileSync(path.join(t.dir, `${folder}.md`), stripFrontmatter(raw), 'utf8');
+        }
       }
+      console.log(`Installed Vacumify slash commands for ${t.name} -> ${t.dir}`);
     }
-    console.log(`Vacumify skills installed successfully to: ${destBase}`);
-    console.log('Available slash commands:');
+
+    console.log('\nAvailable slash commands:');
     console.log('  /audit-storage   - Comprehensive disk audit and zero-risk wins');
+    console.log('  /disk-usage      - Instant top-folder space breakdown ("Where did my GB go?")');
     console.log('  /forgotten       - Scan for dormant files untouched >90 days');
     console.log('  /large           - Scan for massive files >100 MB');
     console.log('  /duplicates      - Group identical files with keep/safe markers');
-    console.log('  /dev-caches      - Inspect build caches with git activity status');
+    console.log('  /dev-caches      - Inspect build caches, AI models & package stores with rebuild hints');
     console.log('  /clean-junk      - Safe sweep of verified junk to Recycle Bin');
     console.log('  /vacumify        - Overview hub and command reference');
+    console.log('\nTip: Use --target antigravity|claude|cursor|all to specify target IDEs.');
     process.exit(0);
   } catch (err) {
     console.error('Failed to install skills:', err.message);
@@ -86,7 +136,7 @@ const TOOLS = [
   {
     name: 'vacumify_get_dev_caches',
     description:
-      'Scan a workspace or Projects directory specifically for reclaimable developer caches (node_modules, .NET bin/obj, Python venv/.venv/__pycache__, Rust/Maven target, .gradle, .next) with Active/Dormant/Abandoned git activity status.',
+      'Scan a workspace or Projects directory for reclaimable developer caches (node_modules, .next, .nuxt, .turbo, .NET bin/obj, Python venv/.venv/__pycache__, Rust/Maven target, .gradle), global package stores (npm, pnpm, Bun, Yarn, pip, uv, Gradle, NuGet, Cargo, Go), local AI/LLM model bloat (Ollama, Hugging Face, LM Studio, PyTorch), and Docker/WSL2 VHDX disks — with git activity status, risk tiers, and exact rebuild commands.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -100,10 +150,43 @@ const TOOLS = [
         },
         includeGlobalCaches: {
           type: 'boolean',
-          description: 'Include machine-wide developer package caches (Gradle, NuGet, npm, pip, Cargo) (default: true).'
+          description: 'Include machine-wide package caches, local AI/LLM model stores (Ollama, Hugging Face, LM Studio), and Docker/WSL2 virtual disks (default: true).'
         }
       },
       required: ['path']
+    }
+  },
+  {
+    name: 'vacumify_disk_usage',
+    description:
+      'Fast top-level folder space breakdown ("Where did my GB go?") with drive capacity stats. Much faster than a full duplicate scan for pinpointing heavy folders on a drive or home directory.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Directory or drive root path to analyze (e.g. C:\\Users\\Name or /Users/Name).'
+        },
+        limit: {
+          type: 'integer',
+          description: 'Maximum number of heaviest folders to return (default: 15, max: 50).'
+        }
+      },
+      required: ['path']
+    }
+  },
+  {
+    name: 'vacumify_history',
+    description:
+      'Inspect recent Vacumify cleanup batches, recycled item paths, and lifetime storage reclaimed from the local recovery journal (~/.vacumify/history.json).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: {
+          type: 'integer',
+          description: 'Maximum number of recent cleanup batches to return (default: 10, max: 50).'
+        }
+      }
     }
   },
   {
@@ -218,7 +301,7 @@ const PROMPTS = [
   },
   {
     name: 'dev-caches',
-    description: 'Scan workspace for bloated developer caches scored by Active/Dormant/Abandoned project activity.',
+    description: 'Scan workspace for bloated developer caches, AI/LLM models, and package stores scored by activity and risk tier.',
     arguments: [
       {
         name: 'path',
@@ -228,6 +311,17 @@ const PROMPTS = [
       {
         name: 'olderThanDays',
         description: 'Optional minimum days untouched filter.',
+        required: false
+      }
+    ]
+  },
+  {
+    name: 'disk-usage',
+    description: 'Fast top-folder space breakdown to see immediately where gigabytes are going.',
+    arguments: [
+      {
+        name: 'path',
+        description: 'Directory or drive root path (optional).',
         required: false
       }
     ]
@@ -473,6 +567,9 @@ async function handleGetDevCaches(args) {
       path: c.path,
       projectName: c.projectName,
       cacheType: c.cacheType,
+      category: 'project_cache',
+      riskTier: 'SAFE_REGENERATABLE',
+      rebuildCommand: scanner.getRebuildCommand(c.path, c.cacheType),
       size: c.size,
       sizeFormatted: scanner.formatBytes(c.size),
       lastModified: scanner.formatDate(c.lastModifiedMs),
@@ -493,6 +590,8 @@ async function handleGetDevCaches(args) {
 
   caches.sort((a, b) => b.size - a.size);
   const totalBytes = caches.reduce((acc, c) => acc + c.size, 0);
+  const aiCaches = caches.filter((c) => c.category === 'ai_ml_models');
+  const vmCaches = caches.filter((c) => c.category === 'container_vm');
 
   return {
     scannedPath: targetPath,
@@ -500,8 +599,22 @@ async function handleGetDevCaches(args) {
     cacheCount: caches.length,
     totalBytes,
     totalFormatted: scanner.formatBytes(totalBytes),
+    aiModelCachesCount: aiCaches.length,
+    aiModelCachesFormatted: scanner.formatBytes(aiCaches.reduce((acc, c) => acc + c.size, 0)),
+    virtualDisksCount: vmCaches.length,
     caches
   };
+}
+
+async function handleDiskUsage(args) {
+  const targetPath = resolveValidDir(args.path);
+  const limit = Number.isFinite(args.limit) ? Number(args.limit) : 15;
+  return await scanner.getDiskUsage(targetPath, { limit });
+}
+
+async function handleHistory(args) {
+  const limit = Number.isFinite(args.limit) ? Number(args.limit) : 10;
+  return scanner.getCleanupHistory(limit);
 }
 
 async function handleGetSafeJunk(args) {
@@ -639,7 +752,7 @@ function getPromptResponse(name, args = {}) {
         ? ` with \`olderThanDays: ${args.olderThanDays}\``
         : '';
       return {
-        description: 'Find bloated developer caches with Active/Dormant/Abandoned context.',
+        description: 'Find bloated developer caches, AI/LLM model stores, and package caches with rebuild hints.',
         messages: [
           {
             role: 'user',
@@ -648,9 +761,28 @@ function getPromptResponse(name, args = {}) {
               text:
                 `Scan ${target} using \`vacumify_get_dev_caches\`${olderClause}.\n\n` +
                 'OUTPUT GUIDELINES:\n' +
-                '1. Summarize total dev cache size found.\n' +
-                '2. Group into ABANDONED (safe to sweep), DORMANT (review), and ACTIVE (warn user to keep intact).\n' +
-                '3. Recommend recycling the ABANDONED caches first and ask for user confirmation before calling `vacumify_recycle_items`.'
+                '1. Summarize total dev cache & AI model cache size found.\n' +
+                '2. Group by risk tier: ABANDONED project caches (safe to sweep + show rebuildCommand), GLOBAL package stores (regeneratable), AI/ML models like Ollama/HuggingFace (CAUTION - slow to re-download, never auto-select), Docker/WSL2 VHDX (inspect/compact command only, NEVER recycle), and ACTIVE projects (keep intact).\n' +
+                '3. Recommend recycling only SAFE/ABANDONED caches first and ask for user confirmation before calling `vacumify_recycle_items`.'
+            }
+          }
+        ]
+      };
+    }
+    case 'disk-usage': {
+      return {
+        description: 'Fast top-folder space breakdown.',
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text:
+                `Run \`vacumify_disk_usage\` on ${target} to show where disk space is going.\n\n` +
+                'OUTPUT GUIDELINES:\n' +
+                '1. Show drive capacity (used/free) if available.\n' +
+                '2. List the top heaviest folders with size and percentage share.\n' +
+                '3. Suggest drilling into the heaviest user folder with `/audit-storage` or `/dev-caches`.'
             }
           }
         ]
@@ -701,6 +833,10 @@ async function handleRequest(msg) {
             data = await handleVacumifyScan(args);
           } else if (toolName === 'vacumify_get_dev_caches') {
             data = await handleGetDevCaches(args);
+          } else if (toolName === 'vacumify_disk_usage') {
+            data = await handleDiskUsage(args);
+          } else if (toolName === 'vacumify_history') {
+            data = await handleHistory(args);
           } else if (toolName === 'vacumify_get_safe_junk') {
             data = await handleGetSafeJunk(args);
           } else if (toolName === 'vacumify_recycle_items') {

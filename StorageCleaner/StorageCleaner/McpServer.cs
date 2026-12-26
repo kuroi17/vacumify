@@ -98,7 +98,7 @@ public static class McpServer
                 ["serverInfo"] = new JsonObject
                 {
                     ["name"] = "vacumify",
-                    ["version"] = "1.1.0"
+                    ["version"] = "1.3.0"
                 }
             }
         };
@@ -135,7 +135,7 @@ public static class McpServer
                         ["forgottenDays"] = new JsonObject
                         {
                             ["type"] = "number",
-                            ["description"] = "Days untouched threshold to classify a file as forgotten (e.g. 7, 15, 30, 60, 90; defaults to 30)"
+                            ["description"] = "Days untouched threshold to classify a file as forgotten (e.g. 7, 15, 30, 60, 90; defaults to 90)"
                         },
                         ["minLargeFileBytes"] = new JsonObject
                         {
@@ -182,6 +182,46 @@ public static class McpServer
                         }
                     },
                     ["required"] = new JsonArray { "path" }
+                }
+            },
+            new JsonObject
+            {
+                ["name"] = "vacumify_disk_usage",
+                ["description"] = "Fast top-level folder space breakdown ('Where did my GB go?') with drive capacity stats.",
+                ["inputSchema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["path"] = new JsonObject
+                        {
+                            ["type"] = "string",
+                            ["description"] = "Directory or drive root path to analyze"
+                        },
+                        ["limit"] = new JsonObject
+                        {
+                            ["type"] = "integer",
+                            ["description"] = "Maximum number of heaviest folders to return (default: 15)"
+                        }
+                    },
+                    ["required"] = new JsonArray { "path" }
+                }
+            },
+            new JsonObject
+            {
+                ["name"] = "vacumify_history",
+                ["description"] = "Inspect recent Vacumify cleanup batches and lifetime space reclaimed from ~/.vacumify/history.json.",
+                ["inputSchema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["limit"] = new JsonObject
+                        {
+                            ["type"] = "integer",
+                            ["description"] = "Maximum number of recent cleanup batches to return (default: 10)"
+                        }
+                    }
                 }
             },
             new JsonObject
@@ -420,6 +460,8 @@ public static class McpServer
             {
                 "vacumify_scan" => ExecuteScan(arguments),
                 "vacumify_get_dev_caches" => ExecuteGetDevCaches(arguments),
+                "vacumify_disk_usage" => ExecuteDiskUsage(arguments),
+                "vacumify_history" => ExecuteHistory(arguments),
                 "vacumify_get_safe_junk" => ExecuteGetSafeJunk(arguments),
                 "vacumify_recycle_items" => ExecuteRecycleItems(arguments),
                 "vacumify_clean_temp" => ExecuteCleanTemp(arguments),
@@ -474,7 +516,7 @@ public static class McpServer
             return $"Directory does not exist: '{path}'";
         }
 
-        int forgottenDays = args.TryGetProperty("forgottenDays", out var fd) && fd.TryGetInt32(out var fdv) ? Math.Max(1, fdv) : 30;
+        int forgottenDays = args.TryGetProperty("forgottenDays", out var fd) && fd.TryGetInt32(out var fdv) ? Math.Max(1, fdv) : 90;
         long minLargeBytes = args.TryGetProperty("minLargeFileBytes", out var mlb) && mlb.TryGetInt64(out var mlbv) ? Math.Max(0, mlbv) : 100L * 1024 * 1024;
         long minDupSize = args.TryGetProperty("minDuplicateBytes", out var ms) && ms.TryGetInt64(out var msv) ? Math.Max(1, msv) : 100L * 1024;
         bool includeHidden = args.TryGetProperty("includeHidden", out var ih) && ih.GetBoolean();
@@ -632,7 +674,9 @@ public static class McpServer
 
         var cachesJson = cacheList.Select(c =>
         {
-            var activity = Scanner.GetProjectActivity(c.Path, c.LastModifiedUtc);
+            bool isGlobalOrSpecial = c.ActivityStatus is "GLOBAL_STORE" or "AI_MODEL_STORE" or "VIRTUAL_DISK";
+            string status = isGlobalOrSpecial ? c.ActivityStatus : Scanner.GetProjectActivity(c.Path, c.LastModifiedUtc).Status;
+            int days = isGlobalOrSpecial ? c.DaysUntouched : Scanner.GetProjectActivity(c.Path, c.LastModifiedUtc).DaysUntouched;
             return new JsonObject
             {
                 ["project"] = c.ProjectName,
@@ -641,8 +685,10 @@ public static class McpServer
                 ["sizeBytes"] = c.Size,
                 ["sizeFormatted"] = c.SizeText,
                 ["lastModified"] = c.ModifiedText,
-                ["activityStatus"] = activity.Status,
-                ["daysUntouched"] = activity.DaysUntouched
+                ["activityStatus"] = status,
+                ["daysUntouched"] = days,
+                ["riskTier"] = c.RiskTier,
+                ["rebuildCommand"] = c.RebuildCommand
             };
         }).ToArray();
 
@@ -833,6 +879,77 @@ public static class McpServer
         }
 
         return response.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string ExecuteDiskUsage(JsonElement args)
+    {
+        string path = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            return $"Directory does not exist: '{path}'";
+        }
+        int limit = args.TryGetProperty("limit", out var lm) && lm.TryGetInt32(out var lmv) ? Math.Clamp(lmv, 1, 50) : 15;
+        var folders = Scanner.GetDiskUsage(path, limit);
+        long totalBytes = folders.Sum(f => f.Size);
+
+        var response = new JsonObject
+        {
+            ["scannedPath"] = path,
+            ["totalMeasuredBytes"] = totalBytes,
+            ["totalMeasuredFormatted"] = FileEntry.FormatBytes(totalBytes),
+            ["topFolders"] = new JsonArray(folders.Select(f => (JsonNode)new JsonObject
+            {
+                ["name"] = f.Name,
+                ["path"] = f.Path,
+                ["size"] = f.Size,
+                ["sizeFormatted"] = FileEntry.FormatBytes(f.Size),
+                ["lastModified"] = f.LastModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            }).ToArray())
+        };
+        return response.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string ExecuteHistory(JsonElement args)
+    {
+        int limit = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("limit", out var lm) && lm.TryGetInt32(out var lmv) ? Math.Clamp(lmv, 1, 50) : 10;
+        string historyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vacumify", "history.json");
+        if (!File.Exists(historyPath))
+        {
+            return new JsonObject
+            {
+                ["historyPath"] = historyPath,
+                ["totalLifetimeBytes"] = 0,
+                ["totalLifetimeFormatted"] = "0 B",
+                ["totalLifetimeItems"] = 0,
+                ["recentBatches"] = new JsonArray()
+            }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(File.ReadAllText(historyPath))?.AsObject();
+            if (node is not null && node["entries"] is JsonArray arr)
+            {
+                long totalBytes = node["totalLifetimeBytes"]?.GetValue<long>() ?? 0;
+                int totalItems = node["totalLifetimeItems"]?.GetValue<int>() ?? 0;
+                var recent = new JsonArray();
+                foreach (var item in arr.Take(limit))
+                {
+                    if (item is not null) recent.Add(item.DeepClone());
+                }
+                return new JsonObject
+                {
+                    ["historyPath"] = historyPath,
+                    ["totalLifetimeBytes"] = totalBytes,
+                    ["totalLifetimeFormatted"] = FileEntry.FormatBytes(totalBytes),
+                    ["totalLifetimeItems"] = totalItems,
+                    ["recentBatches"] = recent
+                }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            }
+        }
+        catch { }
+
+        return new JsonObject { ["historyPath"] = historyPath, ["recentBatches"] = new JsonArray() }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
     private static JsonObject CreateErrorResponse(JsonElement id, int code, string message)

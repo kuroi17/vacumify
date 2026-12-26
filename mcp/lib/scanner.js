@@ -126,6 +126,9 @@ async function isDevCacheFolder(folderName, parentDir) {
   const lower = folderName.toLowerCase();
   if (lower === 'node_modules') return 'node_modules';
   if (lower === '.next' && (await parentHasAnyFile(parentDir, ['package.json']))) return '.next';
+  if ((lower === '.nuxt' || lower === '.turbo' || lower === '.svelte-kit' || lower === '.parcel-cache') && (await parentHasAnyFile(parentDir, ['package.json']))) {
+    return lower;
+  }
   if (lower === 'venv' || lower === '.venv' || lower === '__pycache__') return 'Python venv';
   if (lower === '.gradle') return 'Gradle';
 
@@ -138,29 +141,62 @@ async function isDevCacheFolder(folderName, parentDir) {
   return null;
 }
 
+function getRebuildCommand(cachePath, cacheType) {
+  try {
+    const parentDir = path.dirname(cachePath);
+    const lowerType = (cacheType || '').toLowerCase();
+    if (lowerType === 'node_modules' || lowerType === '.next' || lowerType === '.nuxt' || lowerType === '.turbo' || lowerType === '.svelte-kit' || lowerType === '.parcel-cache') {
+      if (fs.existsSync(path.join(parentDir, 'pnpm-lock.yaml'))) return lowerType === 'node_modules' ? 'pnpm install' : 'pnpm build';
+      if (fs.existsSync(path.join(parentDir, 'bun.lock')) || fs.existsSync(path.join(parentDir, 'bun.lockb'))) return lowerType === 'node_modules' ? 'bun install' : 'bun run build';
+      if (fs.existsSync(path.join(parentDir, 'yarn.lock'))) return lowerType === 'node_modules' ? 'yarn install' : 'yarn build';
+      return lowerType === 'node_modules' ? 'npm install' : 'npm run build';
+    }
+    if (lowerType === 'python venv') {
+      if (fs.existsSync(path.join(parentDir, 'uv.lock'))) return 'uv sync';
+      if (fs.existsSync(path.join(parentDir, 'poetry.lock'))) return 'poetry install';
+      if (fs.existsSync(path.join(parentDir, 'requirements.txt'))) return 'pip install -r requirements.txt';
+      return 'python -m venv .venv';
+    }
+    if (lowerType === 'rust target') {
+      return fs.existsSync(path.join(parentDir, 'pom.xml')) ? 'mvn compile' : 'cargo build';
+    }
+    if (lowerType === '.net bin/obj') return 'dotnet restore && dotnet build';
+    if (lowerType === 'gradle') return './gradlew build';
+  } catch {}
+  return 'Re-created automatically on next build';
+}
+
 async function fastGetDirectorySize(dirPath) {
   let total = 0;
   const queue = [dirPath];
   while (queue.length > 0) {
-    const current = queue.pop();
-    let entries;
-    try {
-      entries = await fsp.readdir(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        queue.push(full);
-      } else if (entry.isFile()) {
-        try {
-          const st = await fsp.stat(full);
-          total += st.size;
-        } catch {}
+    const batch = queue.splice(0, 16);
+    await Promise.all(batch.map(async (current) => {
+      let entries;
+      try {
+        entries = await fsp.readdir(current, { withFileTypes: true });
+      } catch {
+        return;
       }
-    }
+      const filePaths = [];
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          queue.push(full);
+        } else if (entry.isFile()) {
+          filePaths.push(full);
+        }
+      }
+      if (filePaths.length > 0) {
+        await Promise.all(filePaths.map(async (fp) => {
+          try {
+            const st = await fsp.stat(fp);
+            total += st.size;
+          } catch {}
+        }));
+      }
+    }));
   }
   return total;
 }
@@ -645,7 +681,7 @@ foreach ($item in $items) {
     }
   }
 
-  return {
+  const summary = {
     dryRun: false,
     recycledCount: recycled,
     recycledBytes,
@@ -654,6 +690,17 @@ foreach ($item in $items) {
     protectedSkipped,
     recycledPaths: recycledPaths.slice(0, 50)
   };
+
+  if (recycled > 0) {
+    recordCleanupHistory({
+      action: 'recycle',
+      itemCount: recycled,
+      bytesReclaimed: recycledBytes,
+      paths: recycledPaths.slice(0, 50)
+    });
+  }
+
+  return summary;
 }
 
 async function cleanTempFiles(options = {}) {
@@ -744,7 +791,7 @@ async function cleanTempFiles(options = {}) {
     processDir(dir);
   }
 
-  return {
+  const tempResult = {
     dryRun,
     olderThanHours,
     targetPaths: uniqueDirs,
@@ -755,40 +802,262 @@ async function cleanTempFiles(options = {}) {
     skippedCount,
     sampleCandidates: dryRun ? sampleCandidates : undefined
   };
+
+  if (!dryRun && deletedFiles > 0) {
+    recordCleanupHistory({
+      action: 'clean_temp',
+      itemCount: deletedFiles,
+      bytesReclaimed: reclaimedBytes,
+      paths: uniqueDirs
+    });
+  }
+
+  return tempResult;
+}
+
+function getHistoryFilePath() {
+  return path.join(os.homedir(), '.vacumify', 'history.json');
+}
+
+function recordCleanupHistory(entry) {
+  try {
+    const historyFile = getHistoryFilePath();
+    fs.mkdirSync(path.dirname(historyFile), { recursive: true });
+    let data = { totalLifetimeBytes: 0, totalLifetimeItems: 0, entries: [] };
+    if (fs.existsSync(historyFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
+        if (parsed && Array.isArray(parsed.entries)) {
+          data = parsed;
+        }
+      } catch {}
+    }
+    const item = {
+      timestamp: new Date().toISOString(),
+      action: entry.action || 'recycle',
+      itemCount: Number(entry.itemCount) || 0,
+      bytesReclaimed: Number(entry.bytesReclaimed) || 0,
+      bytesFormatted: formatBytes(Number(entry.bytesReclaimed) || 0),
+      paths: Array.isArray(entry.paths) ? entry.paths.slice(0, 30) : []
+    };
+    data.totalLifetimeBytes = (Number(data.totalLifetimeBytes) || 0) + item.bytesReclaimed;
+    data.totalLifetimeItems = (Number(data.totalLifetimeItems) || 0) + item.itemCount;
+    data.entries.unshift(item);
+    data.entries = data.entries.slice(0, 50);
+    fs.writeFileSync(historyFile, JSON.stringify(data, null, 2), 'utf8');
+  } catch {}
+}
+
+function getCleanupHistory(limit = 10) {
+  const historyFile = getHistoryFilePath();
+  if (!fs.existsSync(historyFile)) {
+    return {
+      historyPath: historyFile,
+      totalLifetimeBytes: 0,
+      totalLifetimeFormatted: '0 B',
+      totalLifetimeItems: 0,
+      recentBatches: []
+    };
+  }
+  try {
+    const data = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
+    const maxItems = Math.max(1, Math.min(50, Number(limit) || 10));
+    return {
+      historyPath: historyFile,
+      totalLifetimeBytes: Number(data.totalLifetimeBytes) || 0,
+      totalLifetimeFormatted: formatBytes(Number(data.totalLifetimeBytes) || 0),
+      totalLifetimeItems: Number(data.totalLifetimeItems) || 0,
+      recentBatches: Array.isArray(data.entries) ? data.entries.slice(0, maxItems) : []
+    };
+  } catch {
+    return {
+      historyPath: historyFile,
+      totalLifetimeBytes: 0,
+      totalLifetimeFormatted: '0 B',
+      totalLifetimeItems: 0,
+      recentBatches: []
+    };
+  }
+}
+
+async function getDiskUsage(rootPath, options = {}) {
+  const limit = Math.max(1, Math.min(50, Number(options.limit) || 15));
+  const resolvedRoot = path.resolve(rootPath);
+  if (!fs.existsSync(resolvedRoot)) {
+    throw new Error(`Directory does not exist: ${rootPath}`);
+  }
+
+  let driveInfo = null;
+  if (typeof fs.statfsSync === 'function') {
+    try {
+      const sfs = fs.statfsSync(resolvedRoot);
+      const totalBytes = Number(sfs.blocks) * Number(sfs.bsize);
+      const freeBytes = Number(sfs.bavail) * Number(sfs.bsize);
+      const usedBytes = Math.max(0, totalBytes - freeBytes);
+      driveInfo = {
+        totalBytes,
+        totalFormatted: formatBytes(totalBytes),
+        usedBytes,
+        usedFormatted: formatBytes(usedBytes),
+        freeBytes,
+        freeFormatted: formatBytes(freeBytes),
+        usedPercent: totalBytes > 0 ? Number(((usedBytes / totalBytes) * 100).toFixed(1)) : 0
+      };
+    } catch {}
+  }
+
+  let entries;
+  try {
+    entries = await fsp.readdir(resolvedRoot, { withFileTypes: true });
+  } catch (err) {
+    throw new Error(`Cannot read directory ${resolvedRoot}: ${err.message}`);
+  }
+
+  const dirsToMeasure = [];
+  let directFilesBytes = 0;
+  let directFilesCount = 0;
+  let skippedProtected = 0;
+
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const fullPath = path.join(resolvedRoot, entry.name);
+    if (entry.isDirectory()) {
+      const lower = entry.name.toLowerCase();
+      if (isProtectedRoot(fullPath) || lower === '$recycle.bin' || lower === 'system volume information') {
+        skippedProtected++;
+        continue;
+      }
+      dirsToMeasure.push({ name: entry.name, path: fullPath });
+    } else if (entry.isFile()) {
+      try {
+        const st = await fsp.stat(fullPath);
+        directFilesBytes += st.size;
+        directFilesCount++;
+      } catch {}
+    }
+  }
+
+  const measured = await mapConcurrent(dirsToMeasure, 8, async (d) => {
+    const size = await fastGetDirectorySize(d.path);
+    let lastModified = '';
+    try {
+      const st = await fsp.stat(d.path);
+      lastModified = formatDate(st.mtimeMs);
+    } catch {}
+    return {
+      name: d.name,
+      path: d.path,
+      size,
+      sizeFormatted: formatBytes(size),
+      lastModified
+    };
+  });
+
+  measured.sort((a, b) => b.size - a.size);
+  const totalMeasuredBytes = directFilesBytes + measured.reduce((acc, d) => acc + d.size, 0);
+
+  const topFolders = measured.slice(0, limit).map((d) => ({
+    ...d,
+    percentOfFolder: totalMeasuredBytes > 0 ? Number(((d.size / totalMeasuredBytes) * 100).toFixed(1)) : 0
+  }));
+
+  return {
+    scannedPath: resolvedRoot,
+    driveInfo,
+    totalMeasuredBytes,
+    totalMeasuredFormatted: formatBytes(totalMeasuredBytes),
+    directFilesCount,
+    directFilesBytes,
+    directFilesFormatted: formatBytes(directFilesBytes),
+    totalSubfolders: measured.length,
+    skippedProtected,
+    topFolders
+  };
 }
 
 async function getGlobalDevCaches() {
   const home = os.homedir();
+  const isWin = process.platform === 'win32';
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+
   const globalTargets = [
-    { type: 'Gradle Cache', path: path.join(home, '.gradle', 'caches') },
-    { type: 'NuGet Packages', path: path.join(home, '.nuget', 'packages') },
-    { type: 'npm Cache', path: process.platform === 'win32' ? path.join(home, 'AppData', 'Local', 'npm-cache') : path.join(home, '.npm') },
-    { type: 'pip Cache', path: process.platform === 'win32' ? path.join(home, 'AppData', 'Local', 'pip', 'cache') : path.join(home, '.cache', 'pip') },
-    { type: 'Cargo Cache', path: path.join(home, '.cargo', 'registry', 'cache') }
+    // Package manager stores (Safe to regenerate)
+    { type: 'Gradle Cache', path: path.join(home, '.gradle', 'caches'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'Re-downloaded automatically by Gradle' },
+    { type: 'NuGet Packages', path: path.join(home, '.nuget', 'packages'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'dotnet restore' },
+    { type: 'npm Cache', path: isWin ? path.join(localAppData, 'npm-cache') : path.join(home, '.npm'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'npm cache clean --force' },
+    { type: 'pnpm Store', path: isWin ? path.join(localAppData, 'pnpm', 'store') : path.join(home, '.local', 'share', 'pnpm', 'store'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'pnpm store prune' },
+    { type: 'Bun Cache', path: path.join(home, '.bun', 'install', 'cache'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'bun pm cache rm' },
+    { type: 'Yarn Cache', path: isWin ? path.join(localAppData, 'Yarn', 'Cache') : path.join(home, '.cache', 'yarn'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'yarn cache clean' },
+    { type: 'pip Cache', path: isWin ? path.join(localAppData, 'pip', 'cache') : path.join(home, '.cache', 'pip'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'pip cache purge' },
+    { type: 'uv Cache', path: isWin ? path.join(localAppData, 'uv', 'cache') : path.join(home, '.cache', 'uv'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'uv cache clean' },
+    { type: 'Cargo Cache', path: path.join(home, '.cargo', 'registry', 'cache'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'Re-downloaded on cargo build' },
+    { type: 'Go Module Cache', path: path.join(home, 'go', 'pkg', 'mod', 'cache'), category: 'package_cache', riskTier: 'SAFE_REGENERATABLE', rebuildCommand: 'go clean -modcache' },
+
+    // Local AI / LLM & ML Model Bloat (Caution: slow to re-download, never auto-selected)
+    { type: 'Ollama Local Models', path: path.join(home, '.ollama', 'models'), category: 'ai_ml_models', riskTier: 'CAUTION_SLOW_REDOWNLOAD', rebuildCommand: 'ollama rm <model> (re-pull with ollama pull)' },
+    { type: 'Hugging Face Cache', path: path.join(home, '.cache', 'huggingface'), category: 'ai_ml_models', riskTier: 'CAUTION_SLOW_REDOWNLOAD', rebuildCommand: 'Re-downloaded on next model run' },
+    { type: 'LM Studio Models', path: path.join(home, '.lmstudio', 'models'), category: 'ai_ml_models', riskTier: 'CAUTION_SLOW_REDOWNLOAD', rebuildCommand: 'Manage or remove unused GGUF models in LM Studio' },
+    { type: 'LM Studio Legacy Cache', path: path.join(home, '.cache', 'lm-studio', 'models'), category: 'ai_ml_models', riskTier: 'CAUTION_SLOW_REDOWNLOAD', rebuildCommand: 'Manage or remove unused GGUF models in LM Studio' },
+    { type: 'PyTorch Hub Cache', path: path.join(home, '.cache', 'torch'), category: 'ai_ml_models', riskTier: 'CAUTION_SLOW_REDOWNLOAD', rebuildCommand: 'Re-downloaded on next PyTorch run' },
+    { type: 'Keras Model Cache', path: path.join(home, '.keras', 'models'), category: 'ai_ml_models', riskTier: 'CAUTION_SLOW_REDOWNLOAD', rebuildCommand: 'Re-downloaded on next Keras run' }
   ];
 
+  const existingTargets = globalTargets.filter((t) => fs.existsSync(t.path));
   const results = [];
-  for (const t of globalTargets) {
-    if (fs.existsSync(t.path)) {
-      try {
-        const size = await fastGetDirectorySize(t.path);
-        if (size > 10 * 1024 * 1024) { // > 10 MB
-          const st = fs.statSync(t.path);
-          results.push({
-            path: t.path,
-            projectName: 'Global Environment',
-            cacheType: t.type,
-            size,
-            sizeFormatted: formatBytes(size),
-            lastModified: formatDate(st.mtimeMs),
-            activityStatus: 'GLOBAL_STORE',
-            daysUntouched: Math.max(0, Math.floor((Date.now() - st.mtimeMs) / (24 * 60 * 60 * 1000))),
-            projectRoot: t.path
-          });
-        }
-      } catch {}
+  await mapConcurrent(existingTargets, 6, async (t) => {
+    try {
+      const size = await fastGetDirectorySize(t.path);
+      if (size > 10 * 1024 * 1024) { // > 10 MB
+        const st = fs.statSync(t.path);
+        results.push({
+          path: t.path,
+          projectName: t.category === 'ai_ml_models' ? 'Local AI / ML Models' : 'Global Environment',
+          cacheType: t.type,
+          category: t.category,
+          riskTier: t.riskTier,
+          rebuildCommand: t.rebuildCommand,
+          size,
+          sizeFormatted: formatBytes(size),
+          lastModified: formatDate(st.mtimeMs),
+          activityStatus: t.category === 'ai_ml_models' ? 'AI_MODEL_STORE' : 'GLOBAL_STORE',
+          daysUntouched: Math.max(0, Math.floor((Date.now() - st.mtimeMs) / (24 * 60 * 60 * 1000))),
+          projectRoot: t.path
+        });
+      }
+    } catch {}
+  });
+
+  // Docker & WSL2 Virtual Disk bloat detection (Windows) — inspect only, never auto-recycle
+  if (isWin) {
+    const vhdxCandidates = [
+      { type: 'Docker Desktop VHDX', path: path.join(localAppData, 'Docker', 'wsl', 'disk', 'docker_data.vhdx'), rebuildCommand: 'docker system prune -a && wsl --shutdown' },
+      { type: 'Docker WSL Data VHDX', path: path.join(localAppData, 'Docker', 'wsl', 'data', 'ext4.vhdx'), rebuildCommand: 'docker system prune -a && wsl --shutdown' }
+    ];
+    for (const v of vhdxCandidates) {
+      if (fs.existsSync(v.path)) {
+        try {
+          const st = fs.statSync(v.path);
+          if (st.size > 100 * 1024 * 1024) {
+            results.push({
+              path: v.path,
+              projectName: 'Docker / WSL2 Virtual Disk',
+              cacheType: v.type,
+              category: 'container_vm',
+              riskTier: 'CAUTION_VIRTUAL_DISK',
+              rebuildCommand: v.rebuildCommand,
+              size: st.size,
+              sizeFormatted: formatBytes(st.size),
+              lastModified: formatDate(st.mtimeMs),
+              activityStatus: 'VIRTUAL_DISK',
+              daysUntouched: Math.max(0, Math.floor((Date.now() - st.mtimeMs) / (24 * 60 * 60 * 1000))),
+              projectRoot: path.dirname(v.path)
+            });
+          }
+        } catch {}
+      }
     }
   }
+
   return results;
 }
 
@@ -796,9 +1065,13 @@ module.exports = {
   scanDirectory,
   identifySafeJunk,
   getProjectActivity,
+  getRebuildCommand,
   recycleItems,
   cleanTempFiles,
   getGlobalDevCaches,
+  getDiskUsage,
+  recordCleanupHistory,
+  getCleanupHistory,
   formatBytes,
   formatDate
 };

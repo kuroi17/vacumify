@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-2563EB?style=flat-square)](https://github.com/kuroi17/Vacumify)
 [![.NET](https://img.shields.io/badge/.NET-10%20WPF-1D4ED8?style=flat-square)](https://dotnet.microsoft.com/)
 [![MCP](https://img.shields.io/badge/MCP-Enabled-9333EA?style=flat-square)](https://modelcontextprotocol.io/)
-[![kuroi17/vacumify MCP server](https://glama.ai/mcp/servers/kuroi17/vacumify/badges/score.svg)](https://glama.ai/mcp/servers/kuroi17/vacumify)
+[![kuroi17/Vacumify MCP server](https://glama.ai/mcp/servers/kuroi17/Vacumify/badges/score.svg)](https://glama.ai/mcp/servers/kuroi17/Vacumify)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local%20%E2%80%A2%20No%20Telemetry-059669?style=flat-square)](#safety--privacy)
 
 </div>
@@ -88,20 +88,31 @@ claude mcp add vacumify npx -y vacumify-mcp
 }
 ```
 
+#### Install Clean Slash Commands (Antigravity, Claude Code, Cursor):
+```bash
+npx -y vacumify-mcp install-skills
+# Or install to all supported IDEs: npx -y vacumify-mcp install-skills --target all
+```
+
 *(Alternatively, point directly to your local executable via `"command": "C:\\path\\to\\Vacumify.exe", "args": ["--mcp"]` or click **Connect AI / MCP** in the GUI sidebar.)*
 
-### 4 Exposed MCP Tools (with GUI Condition Parity & Project Activity Scoring):
-* `vacumify_scan`: Parallel scan supporting `forgottenDays` (default 30), `minLargeFileBytes` (default 100 MB), `minDuplicateBytes` (default 100 KB), `includeHidden`, and **Active vs Abandoned project scoring**.
-* `vacumify_get_dev_caches`: Detects dormant `node_modules`, Python `venv`, Rust `target`, .NET `bin`/`obj`, and Gradle caches with `olderThanDays` age filter and **Active vs Abandoned** protection.
+### 7 Exposed MCP Tools (with GUI Condition Parity, Risk Tiers & Rebuild Hints):
+* `vacumify_disk_usage`: Fast top-level folder space breakdown ("Where did my GB go?") with drive capacity stats.
+* `vacumify_scan`: Parallel scan supporting `forgottenDays` (default 90), `minLargeFileBytes` (default 100 MB), `minDuplicateBytes` (default 100 KB), `includeHidden`, and **Active vs Abandoned project scoring**.
+* `vacumify_get_dev_caches`: Detects project caches (`node_modules`, `.next`, `.nuxt`, `.turbo`, Python `venv`, Rust `target`, .NET `bin`/`obj`, Gradle), global package stores (`npm`, `pnpm`, `Bun`, `Yarn`, `pip`, `uv`, `Cargo`, `Go`), local AI/LLM model bloat (**Ollama**, **Hugging Face**, **LM Studio**, **PyTorch**), and **Docker/WSL2 `.vhdx`** disks — with risk tiers and exact lockfile-detected rebuild commands.
 * `vacumify_get_safe_junk`: Identifies 100% zero-risk safe junk (duplicate copies #2..N, obsolete downloads installers, crash dumps).
-* `vacumify_recycle_items`: Safely sends files or folders to the **Windows Recycle Bin** (supports `dryRun: true`; never permanently deletes).
+* `vacumify_clean_temp`: Safely purges or previews stale OS and AppData temp files (>48h old) without touching active/locked files.
+* `vacumify_recycle_items`: Safely sends files or folders to the **OS Recycle Bin / System Trash** (Windows, macOS, Linux; supports `dryRun: true`; never permanently deletes).
+* `vacumify_history`: Inspects recent cleanup batches, recycled item paths, and lifetime space reclaimed from `~/.vacumify/history.json`.
 
-### 5 Native MCP Slash Prompts:
+### Native Slash Commands & MCP Prompts:
 * `/audit-storage` — Complete overview audit across duplicates, large files, forgotten files, and dormant dev caches.
-* `/duplicates` — Identify duplicate files with Keep Newest / Keep Oldest recommendation.
-* `/forgotten-files` — Surface untouched files matching `forgottenDays` threshold (7d, 15d, 30d, 60d, 90d+).
-* `/large-files` — Rank heavy storage hogs matching `minLargeFileMB` threshold (100 MB+, 500 MB+, 1 GB+).
-* `/dev-caches` — Isolate bloated build caches while protecting active projects.
+* `/disk-usage` — Instant top-folder space breakdown with drive free/used summary.
+* `/duplicates` — Identify duplicate files with `[KEEP]` vs. `[SAFE TO RECYCLE]` markers.
+* `/forgotten` — Surface untouched files matching `forgottenDays` threshold (default 90d+).
+* `/large` — Rank heavy storage hogs matching `minLargeFileMB` threshold (100 MB+, 500 MB+, 1 GB+).
+* `/dev-caches` — Isolate bloated build caches, AI models & package stores with exact rebuild hints.
+* `/clean-junk` — Preview and recycle confirmed zero-risk junk to Recycle Bin / Trash.
 
 ## Safety & Privacy
 

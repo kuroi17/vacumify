@@ -202,6 +202,8 @@ public sealed class DevCacheEntry : INotifyPropertyChanged
     public required DateTime LastModifiedUtc { get; init; }
     public string ActivityStatus { get; init; } = "DORMANT";
     public int DaysUntouched { get; init; }
+    public string RiskTier { get; init; } = "SAFE_REGENERATABLE";
+    public string RebuildCommand { get; init; } = "Re-created automatically on next build";
 
     private bool _selected;
     public bool Selected
@@ -426,7 +428,9 @@ public static class Scanner
                                             Size = cacheBytes,
                                             LastModifiedUtc = fsi.LastWriteTimeUtc,
                                             ActivityStatus = activity.Status,
-                                            DaysUntouched = activity.DaysUntouched
+                                            DaysUntouched = activity.DaysUntouched,
+                                            RiskTier = "SAFE_REGENERATABLE",
+                                            RebuildCommand = GetRebuildCommand(childPath, cacheType)
                                         });
                                         continue;
                                     }
@@ -767,10 +771,14 @@ public static class Scanner
             cacheType = "node_modules";
             return true;
         }
-        if (string.Equals(folderName, ".next", StringComparison.OrdinalIgnoreCase) &&
+        if ((string.Equals(folderName, ".next", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(folderName, ".nuxt", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(folderName, ".turbo", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(folderName, ".svelte-kit", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(folderName, ".parcel-cache", StringComparison.OrdinalIgnoreCase)) &&
             ParentHasAnyFile(parentDir, "package.json", "next.config.*"))
         {
-            cacheType = ".next";
+            cacheType = folderName.ToLowerInvariant();
             return true;
         }
         if (string.Equals(folderName, "venv", StringComparison.OrdinalIgnoreCase) ||
@@ -1085,20 +1093,93 @@ public static class Scanner
         return (deletedFiles, deletedDirs, reclaimedBytes, skippedCount, samples);
     }
 
+    public static string GetRebuildCommand(string cachePath, string cacheType)
+    {
+        try
+        {
+            string? parentDir = Path.GetDirectoryName(cachePath);
+            if (string.IsNullOrWhiteSpace(parentDir)) return "Re-created automatically on next build";
+
+            string lower = (cacheType ?? "").ToLowerInvariant();
+            if (lower is "node_modules" or ".next" or ".nuxt" or ".turbo" or ".svelte-kit" or ".parcel-cache")
+            {
+                if (File.Exists(Path.Combine(parentDir, "pnpm-lock.yaml"))) return lower == "node_modules" ? "pnpm install" : "pnpm build";
+                if (File.Exists(Path.Combine(parentDir, "bun.lock")) || File.Exists(Path.Combine(parentDir, "bun.lockb"))) return lower == "node_modules" ? "bun install" : "bun run build";
+                if (File.Exists(Path.Combine(parentDir, "yarn.lock"))) return lower == "node_modules" ? "yarn install" : "yarn build";
+                return lower == "node_modules" ? "npm install" : "npm run build";
+            }
+            if (lower == "python venv")
+            {
+                if (File.Exists(Path.Combine(parentDir, "uv.lock"))) return "uv sync";
+                if (File.Exists(Path.Combine(parentDir, "poetry.lock"))) return "poetry install";
+                if (File.Exists(Path.Combine(parentDir, "requirements.txt"))) return "pip install -r requirements.txt";
+                return "python -m venv .venv";
+            }
+            if (lower == "rust target")
+                return File.Exists(Path.Combine(parentDir, "pom.xml")) ? "mvn compile" : "cargo build";
+            if (lower == ".net bin/obj") return "dotnet restore && dotnet build";
+            if (lower == "gradle") return "./gradlew build";
+        }
+        catch { }
+        return "Re-created automatically on next build";
+    }
+
+    public static List<(string Name, string Path, long Size, DateTime LastModifiedUtc)> GetDiskUsage(string rootPath, int limit = 15)
+    {
+        var results = new List<(string Name, string Path, long Size, DateTime LastModifiedUtc)>();
+        if (!Directory.Exists(rootPath)) return results;
+
+        var dirs = new List<DirectoryInfo>();
+        try
+        {
+            foreach (var di in new DirectoryInfo(rootPath).EnumerateDirectories())
+            {
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (IsProtectedRoot(di.FullName) || AlwaysExcludedFolders.Contains(di.Name)) continue;
+                dirs.Add(di);
+            }
+        }
+        catch { }
+
+        var bag = new ConcurrentBag<(string Name, string Path, long Size, DateTime LastModifiedUtc)>();
+        Parallel.ForEach(dirs, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) }, di =>
+        {
+            long sz = FastGetDirectorySize(di.FullName);
+            bag.Add((di.Name, di.FullName, sz, di.LastWriteTimeUtc));
+        });
+
+        return bag.OrderByDescending(x => x.Size).Take(Math.Clamp(limit, 1, 50)).ToList();
+    }
+
     public static List<DevCacheEntry> GetGlobalDevCaches()
     {
         var results = new List<DevCacheEntry>();
         string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var globalTargets = new (string Type, string Path)[]
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        var globalTargets = new (string Type, string Path, string Status, string RiskTier, string RebuildCmd)[]
         {
-            ("Gradle Cache", Path.Combine(userHome, ".gradle", "caches")),
-            ("NuGet Packages", Path.Combine(userHome, ".nuget", "packages")),
-            ("npm Cache", Path.Combine(userHome, "AppData", "Local", "npm-cache")),
-            ("pip Cache", Path.Combine(userHome, "AppData", "Local", "pip", "cache")),
-            ("Cargo Cache", Path.Combine(userHome, ".cargo", "registry", "cache"))
+            // Package manager stores
+            ("Gradle Cache", Path.Combine(userHome, ".gradle", "caches"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "Re-downloaded automatically by Gradle"),
+            ("NuGet Packages", Path.Combine(userHome, ".nuget", "packages"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "dotnet restore"),
+            ("npm Cache", Path.Combine(localAppData, "npm-cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "npm cache clean --force"),
+            ("pnpm Store", Path.Combine(localAppData, "pnpm", "store"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "pnpm store prune"),
+            ("Bun Cache", Path.Combine(userHome, ".bun", "install", "cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "bun pm cache rm"),
+            ("Yarn Cache", Path.Combine(localAppData, "Yarn", "Cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "yarn cache clean"),
+            ("pip Cache", Path.Combine(localAppData, "pip", "cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "pip cache purge"),
+            ("uv Cache", Path.Combine(localAppData, "uv", "cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "uv cache clean"),
+            ("Cargo Cache", Path.Combine(userHome, ".cargo", "registry", "cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "Re-downloaded on cargo build"),
+            ("Go Module Cache", Path.Combine(userHome, "go", "pkg", "mod", "cache"), "GLOBAL_STORE", "SAFE_REGENERATABLE", "go clean -modcache"),
+
+            // Local AI / LLM & ML model stores (slow to re-download)
+            ("Ollama Local Models", Path.Combine(userHome, ".ollama", "models"), "AI_MODEL_STORE", "CAUTION_SLOW_REDOWNLOAD", "ollama rm <model>"),
+            ("Hugging Face Cache", Path.Combine(userHome, ".cache", "huggingface"), "AI_MODEL_STORE", "CAUTION_SLOW_REDOWNLOAD", "Re-downloaded on next model run"),
+            ("LM Studio Models", Path.Combine(userHome, ".lmstudio", "models"), "AI_MODEL_STORE", "CAUTION_SLOW_REDOWNLOAD", "Remove unused GGUF models in LM Studio"),
+            ("PyTorch Hub Cache", Path.Combine(userHome, ".cache", "torch"), "AI_MODEL_STORE", "CAUTION_SLOW_REDOWNLOAD", "Re-downloaded on next PyTorch run"),
+            ("Keras Model Cache", Path.Combine(userHome, ".keras", "models"), "AI_MODEL_STORE", "CAUTION_SLOW_REDOWNLOAD", "Re-downloaded on next Keras run")
         };
 
-        foreach (var (type, p) in globalTargets)
+        foreach (var (type, p, status, riskTier, rebuildCmd) in globalTargets)
         {
             if (Directory.Exists(p))
             {
@@ -1112,18 +1193,54 @@ public static class Scanner
                         results.Add(new DevCacheEntry
                         {
                             Path = p,
-                            ProjectName = "Global Environment",
+                            ProjectName = status == "AI_MODEL_STORE" ? "Local AI / ML Models" : "Global Environment",
                             CacheType = type,
                             Size = sz,
                             LastModifiedUtc = di.LastWriteTimeUtc,
-                            ActivityStatus = "GLOBAL_STORE",
-                            DaysUntouched = daysUntouched
+                            ActivityStatus = status,
+                            DaysUntouched = daysUntouched,
+                            RiskTier = riskTier,
+                            RebuildCommand = rebuildCmd
                         });
                     }
                 }
                 catch { }
             }
         }
+
+        // Docker / WSL2 VHDX detection (inspect-only, never auto-recycle)
+        var vhdxTargets = new (string Type, string Path)[]
+        {
+            ("Docker Desktop VHDX", Path.Combine(localAppData, "Docker", "wsl", "disk", "docker_data.vhdx")),
+            ("Docker WSL Data VHDX", Path.Combine(localAppData, "Docker", "wsl", "data", "ext4.vhdx"))
+        };
+        foreach (var (type, p) in vhdxTargets)
+        {
+            if (File.Exists(p))
+            {
+                try
+                {
+                    var fi = new FileInfo(p);
+                    if (fi.Length > 100L * 1024 * 1024)
+                    {
+                        results.Add(new DevCacheEntry
+                        {
+                            Path = p,
+                            ProjectName = "Docker / WSL2 Virtual Disk",
+                            CacheType = type,
+                            Size = fi.Length,
+                            LastModifiedUtc = fi.LastWriteTimeUtc,
+                            ActivityStatus = "VIRTUAL_DISK",
+                            DaysUntouched = Math.Max(0, (int)(DateTime.UtcNow - fi.LastWriteTimeUtc).TotalDays),
+                            RiskTier = "CAUTION_VIRTUAL_DISK",
+                            RebuildCommand = "docker system prune -a && wsl --shutdown"
+                        });
+                    }
+                }
+                catch { }
+            }
+        }
+
         return results;
     }
 }
