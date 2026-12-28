@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vacumify — Local-first disk cleaner for Windows &amp; AI agents</title>
+  <meta name="description" content="Fast, local-first Windows disk cleaner (.NET 10 WPF) and pure Node.js zero-dependency MCP server (vacumify-mcp@1.3.0). Find SHA-256 duplicates, AI/LLM model bloat, dormant dev caches, and large files with Recycle Bin safety and zero telemetry.">
+  <meta name="keywords" content="Vacumify, Windows disk cleaner, duplicate file finder, MCP server, vacumify-mcp, dev caches cleaner, Ollama bloat, Hugging Face cache, local-first, open source, .NET 10 WPF">
+  <meta name="author" content="kuroi17">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#2563EB">
+  <link rel="canonical" href="https://kuroi17.github.io/vacumify/">
+
+  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="apple-touch-icon" href="assets/logo.png">
+
+  <!-- OpenGraph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Vacumify">
+  <meta property="og:url" content="https://kuroi17.github.io/vacumify/">
+  <meta property="og:title" content="Vacumify — Local-first disk cleaner for Windows &amp; AI agents">
+  <meta property="og:description" content="Native .NET 10 WPF Windows storage cleaner + zero-dependency MCP server (vacumify-mcp@1.3.0). Hunt SHA-256 duplicates, AI model bloat, and dev caches with 100% local Recycle Bin safety.">
+  <meta property="og:image" content="https://kuroi17.github.io/vacumify/assets/hero.png">
+  <meta property="og:image:alt" content="Vacumify desktop interface showing duplicate finder, reclaimable space overview, and storage audit">
+  <meta property="og:locale" content="en_US">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="https://kuroi17.github.io/vacumify/">
+  <meta name="twitter:title" content="Vacumify — Local-first disk cleaner for Windows &amp; AI agents">
+  <meta name="twitter:description" content="Native .NET 10 WPF Windows storage cleaner + zero-dependency MCP server (vacumify-mcp@1.3.0). 100% offline, zero telemetry, Recycle Bin only.">
+  <meta name="twitter:image" content="https://kuroi17.github.io/vacumify/assets/hero.png">
+  <meta name="twitter:image:alt" content="Vacumify desktop interface showing duplicate finder and storage overview">
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Vacumify",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
+    "softwareVersion": "1.3.0",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://kuroi17.github.io/vacumify/",
+    "downloadUrl": "https://github.com/kuroi17/vacumify/releases/latest",
+    "image": "https://kuroi17.github.io/vacumify/assets/hero.png",
+    "description": "Local-first disk cleaner for Windows (.NET 10 WPF) and pure Node.js zero-dependency MCP server for AI agents. Finds SHA-256 duplicates, local AI/LLM bloat, dormant dev caches, and forgotten files with OS Recycle Bin safety.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="navbar" id="top">
+    <div class="container navbar-inner">
+      <a href="#top" class="brand" aria-label="Vacumify home">
+        <img src="assets/logo.png" alt="Vacumify logo" class="brand-logo" width="32" height="32">
+        <span class="brand-name">Vacumify</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#mcp">MCP Server</a>
+        <a href="#safety">Safety</a>
+        <a href="https://github.com/kuroi17/vacumify" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/kuroi17/vacumify/releases/latest" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Download</span>
+        </a>
+
+        <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobile-nav">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation" hidden>
+      <div class="container mobile-nav-inner">
+        <a href="#features">Features</a>
+        <a href="#mcp">MCP Server</a>
+        <a href="#safety">Safety</a>
+        <a href="https://github.com/kuroi17/vacumify" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/kuroi17/vacumify/releases/latest" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Download for Windows</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-content">
+          <div class="hero-badge">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span>.NET 10 WPF Desktop App &middot; <code>vacumify-mcp@1.3.0</code></span>
+          </div>
+
+          <h1 class="hero-title">Local-first disk cleaner for Windows &amp; AI agents</h1>
+
+          <p class="hero-subtitle">
+            Reclaim gigabytes in seconds with a native Windows 11 Fluent WPF desktop app and a pure Node.js, zero-dependency MCP server (<code>vacumify-mcp@1.3.0</code>) for Claude Code, Cursor, and Antigravity.
+          </p>
+
+          <div class="hero-actions">
+            <a href="https://github.com/kuroi17/vacumify/releases/latest" class="btn btn-primary btn-lg" target="_blank" rel="noopener noreferrer">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Download for Windows</span>
+            </a>
+
+            <button type="button" class="btn btn-secondary btn-lg copy-trigger" data-copy="npx -y vacumify-mcp" aria-label="Copy npx -y vacumify-mcp command">
+              <svg class="icon icon-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+              <code class="btn-code">npx -y vacumify-mcp</code>
+              <span class="copy-badge" data-copy-label>Copy</span>
+            </button>
+          </div>
+
+          <ul class="trust-pills" aria-label="Core guarantees">
+            <li class="trust-pill">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              <span>100% Local &amp; Offline</span>
+            </li>
+            <li class="trust-pill">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+              <span>Zero Telemetry</span>
+            </li>
+            <li class="trust-pill">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+              </svg>
+              <span>Recycle Bin Only</span>
+            </li>
+            <li class="trust-pill">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+              <span>MIT Open Source</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="hero-media">
+          <div class="hero-frame">
+            <img src="assets/hero.png" alt="Vacumify desktop app overview and duplicate file finder interface" width="1600" height="1200" fetchpriority="high">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capabilities Grid -->
+    <section class="section section-alt" id="features">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Capabilities</p>
+          <h2 class="section-title">Built to find real disk bloat, not surface noise</h2>
+          <p class="section-subtitle">
+            Consistent detection logic across the Windows desktop app and cross-platform MCP server, engineered for speed and safe recovery.
+          </p>
+        </div>
+
+        <div class="capabilities-grid">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+            </div>
+            <h3 class="card-title">Hybrid SHA-256 Duplicate Finder</h3>
+            <p class="card-desc">
+              Parallel multi-core directory traversal, exact byte-size grouping, 1 KB prefix filtering, and SHA-256 verification with one-click Keep newest and Keep oldest selection.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                <rect x="9" y="9" width="6" height="6"></rect>
+                <line x1="9" y1="1" x2="9" y2="4"></line>
+                <line x1="15" y1="1" x2="15" y2="4"></line>
+                <line x1="9" y1="20" x2="9" y2="23"></line>
+                <line x1="15" y1="20" x2="15" y2="23"></line>
+                <line x1="20" y1="9" x2="23" y2="9"></line>
+                <line x1="20" y1="14" x2="23" y2="14"></line>
+                <line x1="1" y1="9" x2="4" y2="9"></line>
+                <line x1="1" y1="14" x2="4" y2="14"></line>
+              </svg>
+            </div>
+            <h3 class="card-title">Local AI/LLM Bloat Hunter</h3>
+            <p class="card-desc">
+              Surface multi-gigabyte cached weights and virtual disks across Ollama, Hugging Face, LM Studio, PyTorch, and Docker/WSL2 <code>.vhdx</code> images in one scan.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                <line x1="12" y1="22.08" x2="12" y2="12"></line>
+              </svg>
+            </div>
+            <h3 class="card-title">Dev Caches &amp; Lockfile Rebuild Hints</h3>
+            <p class="card-desc">
+              Detect dormant <code>node_modules</code>, <code>.next</code>, <code>target</code>, <code>bin</code>/<code>obj</code>, <code>.venv</code>, and global stores (npm, pnpm, Bun, uv, Cargo, Go) paired with risk tiers and exact rebuild commands.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path>
+                <path d="M22 12A10 10 0 0 0 12 2v10z"></path>
+              </svg>
+            </div>
+            <h3 class="card-title">Instant Disk Usage Rollup (<code>/disk-usage</code>)</h3>
+            <p class="card-desc">
+              Answer "where did my gigabytes go?" immediately with a fast top-level folder size rollup and live drive capacity summary across your workspace or user profile.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+            </div>
+            <h3 class="card-title">Forgotten &amp; Large File Triage</h3>
+            <p class="card-desc">
+              Isolate untouched files (7 to 90+ days) and heavy 100 MB+ to 5 GB+ storage hogs with extension filters, obsolete installer checks, and Active vs. Abandoned project scoring.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <polyline points="9 12 11 14 15 10"></polyline>
+              </svg>
+            </div>
+            <h3 class="card-title">OS Recycle Bin Safety &amp; Local History Journal</h3>
+            <p class="card-desc">
+              Confirmed removals move strictly to the OS Recycle Bin or System Trash, with <code>dryRun</code> previewing and a local <code>~/.vacumify/history.json</code> audit journal.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive MCP Quick-Start -->
+    <section class="section" id="mcp">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Model Context Protocol</p>
+          <h2 class="section-title">Connect Vacumify to your AI coding agent</h2>
+          <p class="section-subtitle">
+            <code>vacumify-mcp@1.3.0</code> is a standalone, pure Node.js zero-dependency MCP server over <code>stdio</code> for Windows, macOS, and Linux — no desktop install required.
+          </p>
+        </div>
+
+        <div class="mcp-panel">
+          <div class="mcp-tabs" role="tablist" aria-label="MCP Quick-Start installation methods">
+            <button type="button" class="mcp-tab is-active" role="tab" id="tab-npx" aria-selected="true" aria-controls="panel-npx" data-tab="npx">npx</button>
+            <button type="button" class="mcp-tab" role="tab" id="tab-claude" aria-selected="false" aria-controls="panel-claude" data-tab="claude" tabindex="-1">Claude Code</button>
+            <button type="button" class="mcp-tab" role="tab" id="tab-ide" aria-selected="false" aria-controls="panel-ide" data-tab="ide" tabindex="-1">Cursor / Antigravity</button>
+            <button type="button" class="mcp-tab" role="tab" id="tab-skills" aria-selected="false" aria-controls="panel-skills" data-tab="skills" tabindex="-1">Slash Commands</button>
+          </div>
+
+          <div class="mcp-panels">
+            <!-- Panel 1: npx -->
+            <div class="mcp-tab-panel is-active" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx">
+              <div class="panel-meta">
+                <p class="panel-note">Run the standalone Node.js MCP server directly with zero setup (requires Node.js 18+).</p>
+                <button type="button" class="btn btn-outline btn-xs copy-trigger" data-copy="npx -y vacumify-mcp">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre class="code-block"><code>npx -y vacumify-mcp</code></pre>
+              <p class="panel-footnote">Or install globally with <code>npm install -g vacumify-mcp</code>. You can also connect the desktop binary via <code>Vacumify.exe --mcp</code>.</p>
+            </div>
+
+            <!-- Panel 2: Claude Code -->
+            <div class="mcp-tab-panel" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" hidden>
+              <div class="panel-meta">
+                <p class="panel-note">Register Vacumify in Claude Code with a single CLI command.</p>
+                <button type="button" class="btn btn-outline btn-xs copy-trigger" data-copy="claude mcp add vacumify npx -y vacumify-mcp">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre class="code-block"><code>claude mcp add vacumify npx -y vacumify-mcp</code></pre>
+              <p class="panel-footnote">Exposes 7 storage tools over stdio with read-only audit defaults and explicit Recycle Bin confirmation.</p>
+            </div>
+
+            <!-- Panel 3: Cursor / Antigravity -->
+            <div class="mcp-tab-panel" role="tabpanel" id="panel-ide" aria-labelledby="tab-ide" hidden>
+              <div class="panel-meta">
+                <p class="panel-note">Add to your Cursor, Antigravity, Windsurf, or Claude Desktop MCP JSON configuration.</p>
+                <button type="button" class="btn btn-outline btn-xs copy-trigger" data-copy-target="code-ide-json">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre class="code-block"><code id="code-ide-json">{
+  "mcpServers": {
+    "vacumify": {
+      "command": "npx",
+      "args": ["-y", "vacumify-mcp"]
+    }
+  }
+}</code></pre>
+              <p class="panel-footnote">Works identically on Windows, macOS, and Linux using native OS Trash / Recycle Bin APIs.</p>
+            </div>
+
+            <!-- Panel 4: Slash Commands -->
+            <div class="mcp-tab-panel" role="tabpanel" id="panel-skills" aria-labelledby="tab-skills" hidden>
+              <div class="panel-meta">
+                <p class="panel-note">Install curated agent slash commands for Claude Code, Cursor, and Antigravity.</p>
+                <button type="button" class="btn btn-outline btn-xs copy-trigger" data-copy="npx -y vacumify-mcp install-skills">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre class="code-block"><code>npx -y vacumify-mcp install-skills</code></pre>
+              <div class="slash-grid" aria-label="Included slash commands">
+                <span class="slash-chip">/audit-storage</span>
+                <span class="slash-chip">/disk-usage</span>
+                <span class="slash-chip">/duplicates</span>
+                <span class="slash-chip">/dev-caches</span>
+                <span class="slash-chip">/forgotten</span>
+                <span class="slash-chip">/large</span>
+                <span class="slash-chip">/clean-junk</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mcp-tools-bar">
+            <span class="mcp-tools-label">7 MCP Tools:</span>
+            <ul class="mcp-tools-list">
+              <li><code>vacumify_disk_usage</code></li>
+              <li><code>vacumify_scan</code></li>
+              <li><code>vacumify_get_dev_caches</code></li>
+              <li><code>vacumify_get_safe_junk</code></li>
+              <li><code>vacumify_clean_temp</code></li>
+              <li><code>vacumify_recycle_items</code></li>
+              <li><code>vacumify_history</code></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Safety Section -->
+    <section class="section section-alt" id="safety">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Safety &amp; Privacy</p>
+          <h2 class="section-title">Designed so neither you nor an agent can wipe what matters</h2>
+          <p class="section-subtitle">
+            Strict local execution, guarded system directories, and recoverable cleanup defaults built into the core scanner.
+          </p>
+        </div>
+
+        <div class="safety-grid">
+          <div class="safety-item">
+            <div class="safety-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+            </div>
+            <div>
+              <h3>Protected System Paths</h3>
+              <p>Automatically skips and guards <code>C:\Windows</code>, <code>Program Files</code>, <code>ProgramData</code>, <code>AppData</code>, and <code>.git</code> repositories.</p>
+            </div>
+          </div>
+
+          <div class="safety-item">
+            <div class="safety-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+            </div>
+            <div>
+              <h3>Recycle Bin Only</h3>
+              <p>Items are never permanently shredded. Confirmed cleanups route to the OS Recycle Bin or System Trash and support <code>dryRun: true</code> previews.</p>
+            </div>
+          </div>
+
+          <div class="safety-item">
+            <div class="safety-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+              </svg>
+            </div>
+            <div>
+              <h3>Zero Telemetry &amp; No Accounts</h3>
+              <p>No cloud uploads, no analytics beacons, no subscriptions, and no persistent background daemons consuming RAM.</p>
+            </div>
+          </div>
+
+          <div class="safety-item">
+            <div class="safety-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+            </div>
+            <div>
+              <h3>Loop-Safe &amp; Auditable</h3>
+              <p>Directory junctions and symbolic links are skipped automatically, and every cleanup batch is recorded locally in <code>~/.vacumify/history.json</code>.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <a href="#top" class="brand">
+          <img src="assets/logo.png" alt="Vacumify logo" class="brand-logo" width="24" height="24">
+          <span class="brand-name">Vacumify</span>
+        </a>
+        <p class="footer-tagline">Local-first disk cleaner for Windows &amp; AI agents. Built with .NET 10 WPF &amp; Node.js.</p>
+      </div>
+
+      <nav class="footer-links" aria-label="Footer links">
+        <a href="https://github.com/kuroi17/vacumify" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://www.npmjs.com/package/vacumify-mcp" target="_blank" rel="noopener noreferrer">npm</a>
+        <a href="https://glama.ai/mcp/servers/kuroi17/Vacumify" target="_blank" rel="noopener noreferrer">Glama</a>
+        <a href="https://github.com/kuroi17/vacumify/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/kuroi17/vacumify/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
