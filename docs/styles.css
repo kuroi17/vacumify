@@ -386,6 +386,22 @@ code {
   gap: 10px;
 }
 
+.hero-launch-badge {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.hero-launch-badge a {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.hero-launch-badge img {
+  max-width: 100%;
+  height: auto;
+}
+
 .trust-pill {
   display: inline-flex;
   align-items: center;

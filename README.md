@@ -12,6 +12,10 @@
 [![kuroi17/Vacumify MCP server](https://glama.ai/mcp/servers/kuroi17/Vacumify/badges/score.svg)](https://glama.ai/mcp/servers/kuroi17/Vacumify)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local%20%E2%80%A2%20No%20Telemetry-059669?style=flat-square)](#safety--privacy)
 
+<p>
+  <a href="https://www.producthunt.com/products/vacumify?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-vacumify" target="_blank" rel="noopener noreferrer"><img alt="Vacumify - Local-first disk cleaner &amp; MCP server for AI coding agents | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1387554&amp;theme=light&amp;t=1798534751265"></a>
+</p>
+
 </div>
 
 ---
