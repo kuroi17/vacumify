@@ -1,0 +1,32 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "Vacumify",
+    "identifier": "https://kuroi17.github.io/vacumify/",
+    "documentationUrl": "https://github.com/kuroi17/vacumify",
+    "logoUrl": "https://kuroi17.github.io/vacumify/assets/logo.png"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:kuroi17.github.io:vacumify:mcp",
+      "displayName": "Vacumify MCP Server",
+      "type": "application/mcp-server-card+json",
+      "url": "https://kuroi17.github.io/vacumify/mcp/server-card.json",
+      "version": "1.3.0",
+      "description": "Local-first disk cleaner, SHA-256 duplicate finder, AI bloat hunter, and dev-cache auditor.",
+      "tags": [
+        "mcp",
+        "disk-cleaner",
+        "duplicate-finder",
+        "dev-caches",
+        "storage",
+        "local-first"
+      ],
+      "publisher": {
+        "identifier": "https://github.com/kuroi17",
+        "displayName": "kuroi17"
+      },
+      "updatedAt": "2026-12-29T09:00:00Z"
+    }
+  ]
+}
