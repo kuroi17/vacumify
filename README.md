@@ -16,6 +16,10 @@
   <a href="https://www.producthunt.com/products/vacumify?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-vacumify" target="_blank" rel="noopener noreferrer"><img alt="Vacumify - Local-first disk cleaner &amp; MCP server for AI coding agents | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1387554&amp;theme=light&amp;t=1798534751265"></a>
 </p>
 
+<br />
+
+<img src="docs/assets/demo.gif" alt="Vacumify MCP v1.4.0 demo — /dev-caches scan, server-enforced 2-step confirmation, and /undo restore" width="760" />
+
 </div>
 
 ---
@@ -62,10 +66,6 @@ StorageCleaner\StorageCleaner\bin\Release\net10.0-windows\win-x64\publish\Vacumi
 ## AI Agent Integration (Model Context Protocol / MCP)
 
 Vacumify includes a pure Node.js, zero-dependency **Model Context Protocol (MCP)** server (`vacumify-mcp@1.4.0`) over `stdio` for **Windows, macOS, and Linux**, allowing AI agents (**Claude Code**, **Cursor**, **Claude Desktop**, **Windsurf**, **Antigravity**) to audit disk space and safely recycle clutter without opening or installing the desktop GUI.
-
-<div align="center">
-  <img src="docs/assets/demo.gif" alt="Vacumify MCP v1.4.0 demo — /dev-caches scan, server-enforced 2-step confirmation, and /undo restore" width="760" />
-</div>
 
 ### Quick Install (npm / npx — Pure Node.js Standalone, No `.exe` Required)
 
