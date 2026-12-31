@@ -14,6 +14,8 @@
 
 </div>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-kuroi17-vacumify-b90a2be7/badge.svg)](https://www.tensorblock.co/mcp/servers/github-kuroi17-vacumify-b90a2be7)
+
 ---
 
 **Vacumify MCP** connects your AI agent (**Claude Code**, **Cursor**, **Claude Desktop**, **Windsurf**, **Google Antigravity**) directly to a pure Node.js, zero-dependency disk auditor over `stdio`. No desktop GUI or `.exe` download required — works natively on **Windows, macOS, and Linux** with OS Recycle Bin / System Trash safety.
