@@ -9,7 +9,7 @@ const readline = require('readline');
 const scanner = require('../lib/scanner');
 
 const SERVER_NAME = 'vacumify';
-const SERVER_VERSION = '1.4.0';
+const SERVER_VERSION = '1.4.1';
 const PROTOCOL_VERSION = '2024-11-05';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const CONFIRM_TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes

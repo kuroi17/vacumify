@@ -6,16 +6,23 @@
 
 **Fast, local-first storage cleaner, duplicate file finder, AI/ML bloat hunter, and dev-cache auditor for AI agents.**
 
+[Website](https://kuroi17.github.io/vacumify/) &middot; [GitHub](https://github.com/kuroi17/vacumify) &middot; [Windows App Releases](https://github.com/kuroi17/vacumify/releases/latest) &middot; [Glama](https://glama.ai/mcp/servers/kuroi17/Vacumify) &middot; [DevHunt](https://devhunt.org/tool/vacumify)
+
 [![npm version](https://img.shields.io/npm/v/vacumify-mcp?style=flat-square&color=2563EB)](https://www.npmjs.com/package/vacumify-mcp)
+[![npm downloads](https://img.shields.io/npm/dw/vacumify-mcp?style=flat-square&color=0EA5E9)](https://www.npmjs.com/package/vacumify-mcp)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-1D4ED8?style=flat-square)](https://github.com/kuroi17/vacumify)
 [![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Pure%20Node.js)-9333EA?style=flat-square)](https://www.npmjs.com/package/vacumify-mcp)
-[![kuroi17/Vacumify MCP server](https://glama.ai/mcp/servers/kuroi17/Vacumify/badges/score.svg)](https://glama.ai/mcp/servers/kuroi17/Vacumify)
-[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-kuroi17-vacumify-b90a2be7/badge.svg)](https://www.tensorblock.co/mcp/servers/github-kuroi17-vacumify-b90a2be7)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local%20%E2%80%A2%20No%20Telemetry-059669?style=flat-square)](#safety--privacy)
 
-<br />
+[![kuroi17/Vacumify MCP server](https://glama.ai/mcp/servers/kuroi17/Vacumify/badges/score.svg)](https://glama.ai/mcp/servers/kuroi17/Vacumify)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-kuroi17-vacumify-b90a2be7/badge.svg)](https://www.tensorblock.co/mcp/servers/github-kuroi17-vacumify-b90a2be7)
+[![Listed in Awesome MCP Servers](https://sagargupta.online/awesome-mcp-servers/badge.svg)](https://sagargupta.online/awesome-mcp-servers/?q=Vacumify)
 
-<img src="https://raw.githubusercontent.com/kuroi17/vacumify/master/docs/assets/demo.gif" alt="Vacumify MCP v1.4.0 demo — /dev-caches scan, server-enforced 2-step confirmation, and /undo restore" width="760" />
+<p>
+  <a href="https://www.producthunt.com/products/vacumify?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-vacumify" target="_blank" rel="noopener noreferrer"><img alt="Vacumify - Local-first disk cleaner &amp; MCP server for AI coding agents | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1387554&amp;theme=light&amp;t=1798534751265"></a>
+</p>
+
+<img src="https://raw.githubusercontent.com/kuroi17/vacumify/master/docs/assets/demo.gif" alt="Vacumify MCP v1.4 demo — /dev-caches scan, server-enforced 2-step confirmation, and /undo restore" width="760" />
 
 </div>
 
@@ -25,7 +32,7 @@
 
 ## Why Vacumify MCP?
 
-- **Server-Enforced 2-Step Confirmation + Root Allowlist (`v1.4.0`)** — `vacumify_recycle_items` refuses unconfirmed deletions at the server layer: calling it without a valid single-use `confirmToken` (5-minute TTL, bound to the exact paths) automatically returns a dry-run preview first. Scope the server to approved folders with `--allow-roots` or `VACUMIFY_ALLOW_ROOTS`.
+- **Server-Enforced 2-Step Confirmation + Root Allowlist (`v1.4`)** — `vacumify_recycle_items` refuses unconfirmed deletions at the server layer: calling it without a valid single-use `confirmToken` (5-minute TTL, bound to the exact paths) automatically returns a dry-run preview first. Scope the server to approved folders with `--allow-roots` or `VACUMIFY_ALLOW_ROOTS`.
 - **1-Command Undo (`vacumify_undo` / `/undo`)** — Every recycle batch is logged with a `batchId` in `~/.vacumify/history.json` and can be restored straight back out of the OS Recycle Bin / System Trash.
 - **Local AI / LLM & Modern Dev Bloat Hunter** — Detects abandoned project caches (`node_modules`, `.next`, `.nuxt`, `.turbo`, `.venv`, `target`, `bin`/`obj`), global stores (`npm`, `pnpm`, `Bun`, `Yarn`, `pip`, `uv`, `Gradle`, `NuGet`, `Cargo`, `Go`), local AI model caches (**Ollama**, **Hugging Face**, **LM Studio**, **PyTorch**), and **Docker/WSL2 `.vhdx`** bloat with lockfile-aware rebuild commands.
 - **Zero Decision Fatigue** — Returns concise executive recommendations separated into **Zero-Risk Wins** vs. **Review Needed** plus instant top-folder space rollups (`vacumify_disk_usage`).
