@@ -41,6 +41,58 @@ public partial class MainWindow : Window
         SmartCleanBtn.IsEnabled = false;
         DrawDonutChart(0, 0, 0, 0);
         UpdateTabContext();
+        RefreshUndoButtonState();
+    }
+
+    private void RefreshUndoButtonState()
+    {
+        var last = Scanner.GetLastRestorableBatch();
+        if (last is null)
+        {
+            UndoLastCleanBtn.Visibility = Visibility.Collapsed;
+            UndoLastCleanBtn.IsEnabled = false;
+            return;
+        }
+        UndoLastCleanBtn.Visibility = Visibility.Visible;
+        UndoLastCleanBtn.IsEnabled = true;
+        UndoLastCleanBtn.Content = $"Undo Last Clean ({last.Value.ItemCount:N0})";
+        UndoLastCleanBtn.ToolTip = $"Restore {last.Value.ItemCount:N0} item(s) ({last.Value.BytesFormatted}) from Windows Recycle Bin";
+    }
+
+    private async void UndoLastClean_Click(object sender, RoutedEventArgs e)
+    {
+        var last = Scanner.GetLastRestorableBatch();
+        if (last is null)
+        {
+            RefreshUndoButtonState();
+            return;
+        }
+
+        string preview = string.Join(Environment.NewLine, last.Value.Paths.Take(6));
+        if (last.Value.Paths.Count > 6) preview += Environment.NewLine + $"…and {last.Value.Paths.Count - 6:N0} more.";
+
+        var answer = MessageBox.Show(
+            $"Restore {last.Value.ItemCount:N0} item(s) ({last.Value.BytesFormatted}) from the Windows Recycle Bin back to their original locations?\n\n{preview}",
+            "Undo Last Clean",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.Yes);
+
+        if (answer != MessageBoxResult.Yes) return;
+
+        UndoLastCleanBtn.IsEnabled = false;
+        UndoLastCleanBtn.Content = "Restoring…";
+
+        var res = await Task.Run(() => Scanner.UndoLastCleanup(last.Value.BatchId, dryRun: false));
+        RefreshUndoButtonState();
+
+        ScanTimingText.Text = $"Restored {res.RestoredCount:N0} item(s) from Recycle Bin";
+        ScanTimingText.Visibility = Visibility.Visible;
+
+        if (res.FailedCount > 0)
+        {
+            MessageBox.Show($"Restored: {res.RestoredCount:N0}\nAlready existed: {res.AlreadyExistsCount:N0}\nCould not locate in Recycle Bin: {res.FailedCount:N0}", "Undo Summary", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
     }
 
     private async void Scan_Click(object sender, RoutedEventArgs e)
@@ -780,10 +832,11 @@ public partial class MainWindow : Window
         DevToggleSelectBtn.IsEnabled = false;
         DevSelectAbandonedBtn.IsEnabled = false;
 
-        var (moved, failed, movedBytes) = await Task.Run(() =>
+        var (moved, failed, movedBytes, movedPaths) = await Task.Run(() =>
         {
             int m = 0, f = 0;
             long bytes = 0;
+            var recycledList = new List<string>();
             foreach (var cache in targets)
             {
                 try
@@ -796,14 +849,21 @@ public partial class MainWindow : Window
                     FileSystem.DeleteDirectory(cache.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
                     m++;
                     bytes += cache.Size;
+                    recycledList.Add(cache.Path);
                 }
                 catch
                 {
                     f++;
                 }
             }
-            return (m, f, bytes);
+            return (m, f, bytes, recycledList);
         });
+
+        if (moved > 0)
+        {
+            Scanner.RecordCleanupHistory("recycle", moved, movedBytes, movedPaths);
+            RefreshUndoButtonState();
+        }
 
         _devCaches.RemoveAll(c => !Directory.Exists(c.Path));
         if (_lastResult is not null)
@@ -891,10 +951,11 @@ public partial class MainWindow : Window
         DeleteButton.Content = "Recycling…";
         SmartCleanBtn.IsEnabled = false;
 
-        var (moved, failed, movedBytes) = await Task.Run(() =>
+        var (moved, failed, movedBytes, movedPaths) = await Task.Run(() =>
         {
             int m = 0, f = 0;
             long bytes = 0;
+            var recycledList = new List<string>();
             foreach (var item in targets)
             {
                 try
@@ -908,14 +969,21 @@ public partial class MainWindow : Window
                     FileSystem.DeleteFile(item.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
                     m++;
                     bytes += item.Size;
+                    recycledList.Add(item.Path);
                 }
                 catch
                 {
                     f++;
                 }
             }
-            return (m, f, bytes);
+            return (m, f, bytes, recycledList);
         });
+
+        if (moved > 0)
+        {
+            Scanner.RecordCleanupHistory("recycle", moved, movedBytes, movedPaths);
+            RefreshUndoButtonState();
+        }
 
         if (_lastResult is not null)
         {

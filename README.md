@@ -61,7 +61,11 @@ StorageCleaner\StorageCleaner\bin\Release\net10.0-windows\win-x64\publish\Vacumi
 
 ## AI Agent Integration (Model Context Protocol / MCP)
 
-Vacumify includes a pure Node.js, zero-dependency **Model Context Protocol (MCP)** server (`vacumify-mcp`) over `stdio` for **Windows, macOS, and Linux**, allowing AI agents (**Claude Code**, **Cursor**, **Claude Desktop**, **Windsurf**, **Antigravity**) to audit disk space and safely recycle clutter without opening or installing the desktop GUI.
+Vacumify includes a pure Node.js, zero-dependency **Model Context Protocol (MCP)** server (`vacumify-mcp@1.4.0`) over `stdio` for **Windows, macOS, and Linux**, allowing AI agents (**Claude Code**, **Cursor**, **Claude Desktop**, **Windsurf**, **Antigravity**) to audit disk space and safely recycle clutter without opening or installing the desktop GUI.
+
+<div align="center">
+  <img src="docs/assets/demo.gif" alt="Vacumify MCP v1.4.0 demo — /dev-caches scan, server-enforced 2-step confirmation, and /undo restore" width="760" />
+</div>
 
 ### Quick Install (npm / npx — Pure Node.js Standalone, No `.exe` Required)
 
@@ -92,6 +96,8 @@ claude mcp add vacumify npx -y vacumify-mcp
 }
 ```
 
+Optional allowlist scoping: pass `"--allow-roots", "C:\\Users\\You\\Projects,C:\\Users\\You\\Downloads"` (or set `VACUMIFY_ALLOW_ROOTS`) to restrict all MCP operations to approved directories.
+
 #### Install Clean Slash Commands (Antigravity, Claude Code, Cursor):
 ```bash
 npx -y vacumify-mcp install-skills
@@ -100,13 +106,14 @@ npx -y vacumify-mcp install-skills
 
 *(Alternatively, point directly to your local executable via `"command": "C:\\path\\to\\Vacumify.exe", "args": ["--mcp"]` or click **Connect AI / MCP** in the GUI sidebar.)*
 
-### 7 Exposed MCP Tools (with GUI Condition Parity, Risk Tiers & Rebuild Hints):
+### 8 Exposed MCP Tools (with Server-Enforced 2-Step Confirmation, Risk Tiers & 1-Command Undo):
 * `vacumify_disk_usage`: Fast top-level folder space breakdown ("Where did my GB go?") with drive capacity stats.
 * `vacumify_scan`: Parallel scan supporting `forgottenDays` (default 90), `minLargeFileBytes` (default 100 MB), `minDuplicateBytes` (default 100 KB), `includeHidden`, and **Active vs Abandoned project scoring**.
 * `vacumify_get_dev_caches`: Detects project caches (`node_modules`, `.next`, `.nuxt`, `.turbo`, Python `venv`, Rust `target`, .NET `bin`/`obj`, Gradle), global package stores (`npm`, `pnpm`, `Bun`, `Yarn`, `pip`, `uv`, `Cargo`, `Go`), local AI/LLM model bloat (**Ollama**, **Hugging Face**, **LM Studio**, **PyTorch**), and **Docker/WSL2 `.vhdx`** disks — with risk tiers and exact lockfile-detected rebuild commands.
 * `vacumify_get_safe_junk`: Identifies 100% zero-risk safe junk (duplicate copies #2..N, obsolete downloads installers, crash dumps).
 * `vacumify_clean_temp`: Safely purges or previews stale OS and AppData temp files (>48h old) without touching active/locked files.
-* `vacumify_recycle_items`: Safely sends files or folders to the **OS Recycle Bin / System Trash** (Windows, macOS, Linux; supports `dryRun: true`; never permanently deletes).
+* `vacumify_recycle_items`: Safely sends files or folders to the **OS Recycle Bin / System Trash** with **server-enforced 2-step `confirmToken` handshake** (unconfirmed calls automatically return a dry-run preview first; respects `--allow-roots`).
+* `vacumify_undo`: Restores the most recent (or specified `batchId`) recycle batch straight back out of the OS Recycle Bin / System Trash.
 * `vacumify_history`: Inspects recent cleanup batches, recycled item paths, and lifetime space reclaimed from `~/.vacumify/history.json`.
 
 ### Native Slash Commands & MCP Prompts:
@@ -117,6 +124,7 @@ npx -y vacumify-mcp install-skills
 * `/large` — Rank heavy storage hogs matching `minLargeFileMB` threshold (100 MB+, 500 MB+, 1 GB+).
 * `/dev-caches` — Isolate bloated build caches, AI models & package stores with exact rebuild hints.
 * `/clean-junk` — Preview and recycle confirmed zero-risk junk to Recycle Bin / Trash.
+* `/undo` — Restore the last cleanup batch straight from OS Recycle Bin / Trash.
 
 ## Safety & Privacy
 

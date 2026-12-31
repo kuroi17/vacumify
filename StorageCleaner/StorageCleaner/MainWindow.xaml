@@ -683,8 +683,10 @@
             <TextBlock x:Name="ErrorSummary" Text="" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#B45309" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
 
-          <!-- Single clean bulk action button (Redundant 'Open in Explorer' removed!) -->
-          <Button x:Name="DeleteButton" Grid.Column="1" Content="Move Selected to Recycle Bin" Click="Delete_Click" Style="{StaticResource DangerButton}" Height="34"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="UndoLastCleanBtn" Content="Undo Last Clean" Click="UndoLastClean_Click" Style="{StaticResource SecondaryButton}" Height="34" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Restore the last recycled batch from Windows Recycle Bin"/>
+            <Button x:Name="DeleteButton" Content="Move Selected to Recycle Bin" Click="Delete_Click" Style="{StaticResource DangerButton}" Height="34"/>
+          </StackPanel>
         </Grid>
       </Border>
     </Grid>

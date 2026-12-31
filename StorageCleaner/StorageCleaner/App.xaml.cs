@@ -28,7 +28,7 @@ public partial class App : Application
             }
             catch { }
 
-            McpServer.Run();
+            McpServer.Run(e.Args);
             Shutdown(0);
             return;
         }
@@ -36,11 +36,11 @@ public partial class App : Application
         if (e.Args.Length > 0 && e.Args.Any(a => a is "--help" or "-h" or "/?" or "--version" or "-v"))
         {
             AttachConsole(ATTACH_PARENT_PROCESS);
-            Console.WriteLine("Vacumify v1.2.2 — Modern Windows Storage Cleaner & Duplicate File Finder");
+            Console.WriteLine("Vacumify v1.4.0 — Modern Windows Storage Cleaner & Duplicate File Finder");
             Console.WriteLine("Usage:");
-            Console.WriteLine("  Vacumify.exe            Launch the graphical desktop application");
-            Console.WriteLine("  Vacumify.exe --mcp      Run the Model Context Protocol (MCP) server over stdio");
-            Console.WriteLine("  Vacumify.exe --help     Show this help message");
+            Console.WriteLine("  Vacumify.exe                                  Launch the graphical desktop application");
+            Console.WriteLine("  Vacumify.exe --mcp [--allow-roots <dirs>]     Run the MCP server over stdio (optional comma-separated allowlist)");
+            Console.WriteLine("  Vacumify.exe --help                           Show this help message");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Shutdown(0);
             return;

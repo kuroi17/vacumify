@@ -1,7 +1,11 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Vacumify;
 
@@ -1242,5 +1246,272 @@ public static class Scanner
         }
 
         return results;
+    }
+
+    public static string GetHistoryFilePath() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vacumify", "history.json");
+
+    public static string? RecordCleanupHistory(string action, int itemCount, long bytesReclaimed, IReadOnlyList<string> paths)
+    {
+        try
+        {
+            string historyFile = GetHistoryFilePath();
+            Directory.CreateDirectory(Path.GetDirectoryName(historyFile)!);
+
+            JsonObject data = new()
+            {
+                ["totalLifetimeBytes"] = 0L,
+                ["totalLifetimeItems"] = 0,
+                ["entries"] = new JsonArray()
+            };
+
+            if (File.Exists(historyFile))
+            {
+                try
+                {
+                    var parsed = JsonNode.Parse(File.ReadAllText(historyFile))?.AsObject();
+                    if (parsed is not null && parsed["entries"] is JsonArray) data = parsed;
+                }
+                catch { }
+            }
+
+            string batchId = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+            var entry = new JsonObject
+            {
+                ["batchId"] = batchId,
+                ["timestamp"] = DateTime.UtcNow.ToString("O"),
+                ["action"] = action,
+                ["itemCount"] = itemCount,
+                ["bytesReclaimed"] = bytesReclaimed,
+                ["bytesFormatted"] = FileEntry.FormatBytes(bytesReclaimed),
+                ["restored"] = false,
+                ["paths"] = new JsonArray(paths.Take(100).Select(p => (JsonNode)p).ToArray())
+            };
+
+            long prevBytes = data["totalLifetimeBytes"]?.GetValue<long>() ?? 0L;
+            int prevItems = data["totalLifetimeItems"]?.GetValue<int>() ?? 0;
+            data["totalLifetimeBytes"] = prevBytes + bytesReclaimed;
+            data["totalLifetimeItems"] = prevItems + itemCount;
+
+            var entries = data["entries"]!.AsArray();
+            entries.Insert(0, entry);
+            while (entries.Count > 50) entries.RemoveAt(entries.Count - 1);
+
+            File.WriteAllText(historyFile, data.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            return batchId;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static (string BatchId, int ItemCount, string BytesFormatted, List<string> Paths)? GetLastRestorableBatch()
+    {
+        try
+        {
+            string historyFile = GetHistoryFilePath();
+            if (!File.Exists(historyFile)) return null;
+            var node = JsonNode.Parse(File.ReadAllText(historyFile))?.AsObject();
+            if (node?["entries"] is not JsonArray entries) return null;
+
+            foreach (var item in entries)
+            {
+                if (item is not JsonObject obj) continue;
+                string action = obj["action"]?.GetValue<string>() ?? "";
+                bool restored = obj["restored"]?.GetValue<bool>() ?? false;
+                if (!string.Equals(action, "recycle", StringComparison.OrdinalIgnoreCase) || restored) continue;
+                var paths = obj["paths"]?.AsArray().Select(n => n?.GetValue<string>()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList() ?? [];
+                if (paths.Count == 0) continue;
+
+                string batchId = obj["batchId"]?.GetValue<string>() ?? "";
+                int count = obj["itemCount"]?.GetValue<int>() ?? paths.Count;
+                string bytesFmt = obj["bytesFormatted"]?.GetValue<string>() ?? FileEntry.FormatBytes(obj["bytesReclaimed"]?.GetValue<long>() ?? 0);
+                return (batchId, count, bytesFmt, paths);
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    public sealed record UndoResult(
+        bool Ok,
+        bool DryRun,
+        string? BatchId,
+        int RestoredCount,
+        int AlreadyExistsCount,
+        int FailedCount,
+        List<string> RestoredPaths,
+        List<string> FailedPaths,
+        string? Error = null
+    );
+
+    public static UndoResult UndoLastCleanup(string? batchId = null, bool dryRun = false)
+    {
+        string historyFile = GetHistoryFilePath();
+        if (!File.Exists(historyFile))
+            return new UndoResult(false, dryRun, null, 0, 0, 0, [], [], "No cleanup history found yet.");
+
+        JsonObject? data;
+        try
+        {
+            data = JsonNode.Parse(File.ReadAllText(historyFile))?.AsObject();
+        }
+        catch
+        {
+            return new UndoResult(false, dryRun, null, 0, 0, 0, [], [], "Could not read cleanup history file.");
+        }
+
+        if (data?["entries"] is not JsonArray entries)
+            return new UndoResult(false, dryRun, null, 0, 0, 0, [], [], "No recycle batches found.");
+
+        JsonObject? target = null;
+        foreach (var node in entries)
+        {
+            if (node is not JsonObject obj) continue;
+            string action = obj["action"]?.GetValue<string>() ?? "";
+            if (!string.Equals(action, "recycle", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.IsNullOrWhiteSpace(batchId))
+            {
+                if (string.Equals(obj["batchId"]?.GetValue<string>(), batchId, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = obj;
+                    break;
+                }
+            }
+            else if (!(obj["restored"]?.GetValue<bool>() ?? false))
+            {
+                target = obj;
+                break;
+            }
+        }
+
+        if (target is null)
+            return new UndoResult(false, dryRun, batchId, 0, 0, 0, [], [], "No un-restored recycle batch found in cleanup history.");
+
+        string? resolvedBatchId = target["batchId"]?.GetValue<string>();
+        var targetPaths = target["paths"]?.AsArray()
+            .Select(n => n?.GetValue<string>())
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!)
+            .ToList() ?? [];
+
+        if (dryRun)
+            return new UndoResult(true, true, resolvedBatchId, targetPaths.Count, 0, 0, targetPaths, []);
+
+        const string psScript = """
+$ErrorActionPreference = 'Stop'
+$paths = $env:VACUMIFY_UNDO_JSON | ConvertFrom-Json
+$shell = New-Object -ComObject Shell.Application
+$bin = $shell.Namespace(10)
+$binItems = @($bin.Items())
+
+foreach ($orig in $paths) {
+  try {
+    if (Test-Path -LiteralPath $orig) {
+      Write-Output "EXISTS:$orig"
+      continue
+    }
+    $origDir = Split-Path -Path $orig -Parent
+    $origName = Split-Path -Path $orig -Leaf
+    $origBase = [System.IO.Path]::GetFileNameWithoutExtension($orig)
+    if ($origDir -and (Test-Path -LiteralPath $origDir)) {
+      try { $origDir = (Get-Item -LiteralPath $origDir).FullName } catch {}
+    }
+
+    $matched = $null
+    foreach ($it in $binItems) {
+      $d1 = $bin.GetDetailsOf($it, 1)
+      $d0 = $bin.GetDetailsOf($it, 0)
+      if ($d1 -ieq $origDir -and ($it.Name -ieq $origName -or $d0 -ieq $origName -or $it.Name -ieq $origBase)) {
+        $matched = $it
+        break
+      }
+    }
+
+    if ($null -eq $matched) {
+      Write-Output "MISS:$orig"
+      continue
+    }
+
+    if ($origDir -and -not (Test-Path -LiteralPath $origDir)) {
+      New-Item -ItemType Directory -Path $origDir -Force | Out-Null
+    }
+    $rPath = $matched.Path
+    Move-Item -LiteralPath $rPath -Destination $orig -Force
+    $leaf = Split-Path -Path $rPath -Leaf
+    if ($leaf -match '^\$R') {
+      $iPath = Join-Path (Split-Path -Path $rPath -Parent) ($leaf -replace '^\$R', '$I')
+      if (Test-Path -LiteralPath $iPath) {
+        Remove-Item -LiteralPath $iPath -Force -ErrorAction SilentlyContinue
+      }
+    }
+    Write-Output "OK:$orig"
+  } catch {
+    Write-Output "ERR:$orig"
+  }
+}
+""";
+
+        string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+        var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -EncodedCommand {encoded}")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.Environment["VACUMIFY_UNDO_JSON"] = JsonSerializer.Serialize(targetPaths);
+
+        var okSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existsSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            using var proc = Process.Start(psi);
+            if (proc is not null)
+            {
+                string stdout = proc.StandardOutput.ReadToEnd();
+                proc.WaitForExit(30000);
+                foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (line.StartsWith("OK:", StringComparison.Ordinal)) okSet.Add(line[3..].Trim());
+                    else if (line.StartsWith("EXISTS:", StringComparison.Ordinal)) existsSet.Add(line[7..].Trim());
+                }
+            }
+        }
+        catch { }
+
+        var restored = new List<string>();
+        var exists = new List<string>();
+        var failed = new List<string>();
+        foreach (var p in targetPaths)
+        {
+            if (okSet.Contains(p)) restored.Add(p);
+            else if (existsSet.Contains(p)) exists.Add(p);
+            else failed.Add(p);
+        }
+
+        if (restored.Count > 0 && failed.Count == 0)
+        {
+            target["restored"] = true;
+            target["restoredAt"] = DateTime.UtcNow.ToString("O");
+            try
+            {
+                File.WriteAllText(historyFile, data.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
+        }
+
+        return new UndoResult(
+            Ok: restored.Count > 0 || (exists.Count > 0 && failed.Count == 0),
+            DryRun: false,
+            BatchId: resolvedBatchId,
+            RestoredCount: restored.Count,
+            AlreadyExistsCount: exists.Count,
+            FailedCount: failed.Count,
+            RestoredPaths: restored,
+            FailedPaths: failed
+        );
     }
 }

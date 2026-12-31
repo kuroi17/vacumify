@@ -681,8 +681,19 @@ foreach ($item in $items) {
     }
   }
 
-  const summary = {
+  let batchId = null;
+  if (recycled > 0) {
+    batchId = recordCleanupHistory({
+      action: 'recycle',
+      itemCount: recycled,
+      bytesReclaimed: recycledBytes,
+      paths: recycledPaths.slice(0, 100)
+    });
+  }
+
+  return {
     dryRun: false,
+    batchId,
     recycledCount: recycled,
     recycledBytes,
     recycledFormatted: formatBytes(recycledBytes),
@@ -690,17 +701,6 @@ foreach ($item in $items) {
     protectedSkipped,
     recycledPaths: recycledPaths.slice(0, 50)
   };
-
-  if (recycled > 0) {
-    recordCleanupHistory({
-      action: 'recycle',
-      itemCount: recycled,
-      bytesReclaimed: recycledBytes,
-      paths: recycledPaths.slice(0, 50)
-    });
-  }
-
-  return summary;
 }
 
 async function cleanTempFiles(options = {}) {
@@ -832,20 +832,224 @@ function recordCleanupHistory(entry) {
         }
       } catch {}
     }
+    const batchId = crypto.randomBytes(6).toString('hex');
     const item = {
+      batchId,
       timestamp: new Date().toISOString(),
       action: entry.action || 'recycle',
       itemCount: Number(entry.itemCount) || 0,
       bytesReclaimed: Number(entry.bytesReclaimed) || 0,
       bytesFormatted: formatBytes(Number(entry.bytesReclaimed) || 0),
-      paths: Array.isArray(entry.paths) ? entry.paths.slice(0, 30) : []
+      restored: false,
+      paths: Array.isArray(entry.paths) ? entry.paths.slice(0, 100) : []
     };
     data.totalLifetimeBytes = (Number(data.totalLifetimeBytes) || 0) + item.bytesReclaimed;
     data.totalLifetimeItems = (Number(data.totalLifetimeItems) || 0) + item.itemCount;
     data.entries.unshift(item);
     data.entries = data.entries.slice(0, 50);
     fs.writeFileSync(historyFile, JSON.stringify(data, null, 2), 'utf8');
-  } catch {}
+    return batchId;
+  } catch {
+    return null;
+  }
+}
+
+async function undoLastCleanup(options = {}) {
+  const { batchId = null, dryRun = false } = options;
+  const historyFile = getHistoryFilePath();
+  if (!fs.existsSync(historyFile)) {
+    return { ok: false, error: 'No cleanup history found yet.' };
+  }
+
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
+  } catch {
+    return { ok: false, error: 'Could not read cleanup history file.' };
+  }
+
+  const entries = Array.isArray(data?.entries) ? data.entries : [];
+  const target = batchId
+    ? entries.find((e) => e.batchId === batchId && e.action === 'recycle')
+    : entries.find((e) => e.action === 'recycle' && !e.restored && Array.isArray(e.paths) && e.paths.length > 0);
+
+  if (!target) {
+    return {
+      ok: false,
+      error: batchId
+        ? `No recycle batch found with batchId "${batchId}".`
+        : 'No un-restored recycle batch found in cleanup history.'
+    };
+  }
+
+  const targetPaths = Array.isArray(target.paths) ? target.paths : [];
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      batchId: target.batchId || null,
+      timestamp: target.timestamp,
+      itemCount: targetPaths.length,
+      bytesFormatted: target.bytesFormatted || formatBytes(target.bytesReclaimed || 0),
+      paths: targetPaths.slice(0, 50)
+    };
+  }
+
+  const restoredPaths = [];
+  const alreadyExistsPaths = [];
+  const failedPaths = [];
+
+  if (process.platform === 'win32') {
+    const psScript = `
+$ErrorActionPreference = 'Stop'
+$paths = $env:VACUMIFY_UNDO_JSON | ConvertFrom-Json
+$shell = New-Object -ComObject Shell.Application
+$bin = $shell.Namespace(10)
+$binItems = @($bin.Items())
+
+foreach ($orig in $paths) {
+  try {
+    if (Test-Path -LiteralPath $orig) {
+      Write-Output "EXISTS:$orig"
+      continue
+    }
+    $origDir = Split-Path -Path $orig -Parent
+    $origName = Split-Path -Path $orig -Leaf
+    $origBase = [System.IO.Path]::GetFileNameWithoutExtension($orig)
+    if ($origDir -and (Test-Path -LiteralPath $origDir)) {
+      try { $origDir = (Get-Item -LiteralPath $origDir).FullName } catch {}
+    }
+
+    $matched = $null
+    foreach ($it in $binItems) {
+      $d1 = $bin.GetDetailsOf($it, 1)
+      $d0 = $bin.GetDetailsOf($it, 0)
+      if ($d1 -ieq $origDir -and ($it.Name -ieq $origName -or $d0 -ieq $origName -or $it.Name -ieq $origBase)) {
+        $matched = $it
+        break
+      }
+    }
+
+    if ($null -eq $matched) {
+      Write-Output "MISS:$orig"
+      continue
+    }
+
+    if ($origDir -and -not (Test-Path -LiteralPath $origDir)) {
+      New-Item -ItemType Directory -Path $origDir -Force | Out-Null
+    }
+    $rPath = $matched.Path
+    Move-Item -LiteralPath $rPath -Destination $orig -Force
+    $leaf = Split-Path -Path $rPath -Leaf
+    if ($leaf -match '^\\$R') {
+      $iPath = Join-Path (Split-Path -Path $rPath -Parent) ($leaf -replace '^\\$R', '$I')
+      if (Test-Path -LiteralPath $iPath) {
+        Remove-Item -LiteralPath $iPath -Force -ErrorAction SilentlyContinue
+      }
+    }
+    Write-Output "OK:$orig"
+  } catch {
+    Write-Output "ERR:$orig"
+  }
+}
+`;
+    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+    const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      env: { ...process.env, VACUMIFY_UNDO_JSON: JSON.stringify(targetPaths) },
+      encoding: 'utf8'
+    });
+
+    const outLines = (res.stdout || '').split(/\r?\n/);
+    const okSet = new Set();
+    const existsSet = new Set();
+    for (const line of outLines) {
+      if (line.startsWith('OK:')) okSet.add(line.slice(3).trim());
+      else if (line.startsWith('EXISTS:')) existsSet.add(line.slice(7).trim());
+    }
+    for (const p of targetPaths) {
+      if (okSet.has(p)) restoredPaths.push(p);
+      else if (existsSet.has(p)) alreadyExistsPaths.push(p);
+      else failedPaths.push(p);
+    }
+  } else if (process.platform === 'darwin') {
+    const trashDir = path.join(os.homedir(), '.Trash');
+    for (const orig of targetPaths) {
+      if (fs.existsSync(orig)) {
+        alreadyExistsPaths.push(orig);
+        continue;
+      }
+      const candidate = path.join(trashDir, path.basename(orig));
+      try {
+        if (fs.existsSync(candidate)) {
+          fs.mkdirSync(path.dirname(orig), { recursive: true });
+          fs.renameSync(candidate, orig);
+          restoredPaths.push(orig);
+        } else {
+          failedPaths.push(orig);
+        }
+      } catch {
+        failedPaths.push(orig);
+      }
+    }
+  } else {
+    const xdgData = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+    const infoDir = path.join(xdgData, 'Trash', 'info');
+    const filesDir = path.join(xdgData, 'Trash', 'files');
+    const trashMap = new Map();
+    try {
+      if (fs.existsSync(infoDir)) {
+        for (const f of fs.readdirSync(infoDir)) {
+          if (!f.endsWith('.trashinfo')) continue;
+          const raw = fs.readFileSync(path.join(infoDir, f), 'utf8');
+          const m = raw.match(/^Path=(.+)$/m);
+          if (m) {
+            const decoded = decodeURIComponent(m[1].trim());
+            const base = f.slice(0, -'.trashinfo'.length);
+            trashMap.set(decoded, { file: path.join(filesDir, base), info: path.join(infoDir, f) });
+          }
+        }
+      }
+    } catch {}
+
+    for (const orig of targetPaths) {
+      if (fs.existsSync(orig)) {
+        alreadyExistsPaths.push(orig);
+        continue;
+      }
+      const hit = trashMap.get(orig);
+      try {
+        if (hit && fs.existsSync(hit.file)) {
+          fs.mkdirSync(path.dirname(orig), { recursive: true });
+          fs.renameSync(hit.file, orig);
+          try { fs.unlinkSync(hit.info); } catch {}
+          restoredPaths.push(orig);
+        } else {
+          failedPaths.push(orig);
+        }
+      } catch {
+        failedPaths.push(orig);
+      }
+    }
+  }
+
+  if (restoredPaths.length > 0 && failedPaths.length === 0) {
+    target.restored = true;
+    target.restoredAt = new Date().toISOString();
+    try {
+      fs.writeFileSync(historyFile, JSON.stringify(data, null, 2), 'utf8');
+    } catch {}
+  }
+
+  return {
+    ok: restoredPaths.length > 0 || (alreadyExistsPaths.length > 0 && failedPaths.length === 0),
+    dryRun: false,
+    batchId: target.batchId || null,
+    restoredCount: restoredPaths.length,
+    alreadyExistsCount: alreadyExistsPaths.length,
+    failedCount: failedPaths.length,
+    restoredPaths: restoredPaths.slice(0, 50),
+    failedPaths: failedPaths.slice(0, 20)
+  };
 }
 
 function getCleanupHistory(limit = 10) {
@@ -1072,6 +1276,7 @@ module.exports = {
   getDiskUsage,
   recordCleanupHistory,
   getCleanupHistory,
+  undoLastCleanup,
   formatBytes,
   formatDate
 };

@@ -4,13 +4,92 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const readline = require('readline');
 const scanner = require('../lib/scanner');
 
 const SERVER_NAME = 'vacumify';
-const SERVER_VERSION = '1.3.0';
+const SERVER_VERSION = '1.4.0';
 const PROTOCOL_VERSION = '2024-11-05';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const CONFIRM_TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const PENDING_CONFIRMATIONS = new Map();
+
+function parseAllowedRoots() {
+  const rawList = [];
+  for (let i = 0; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === '--allow-roots' && process.argv[i + 1]) {
+      rawList.push(...process.argv[i + 1].split(','));
+      i++;
+    } else if (arg.startsWith('--allow-roots=')) {
+      rawList.push(...arg.slice('--allow-roots='.length).split(','));
+    }
+  }
+  if (process.env.VACUMIFY_ALLOW_ROOTS) {
+    rawList.push(...process.env.VACUMIFY_ALLOW_ROOTS.split(','));
+  }
+  return Array.from(new Set(
+    rawList
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((p) => {
+        const resolved = path.resolve(p);
+        try { return fs.realpathSync(resolved); } catch { return resolved; }
+      })
+  ));
+}
+
+const ALLOWED_ROOTS = parseAllowedRoots();
+
+function assertPathAllowed(targetPath) {
+  if (ALLOWED_ROOTS.length === 0) return;
+  let canonical = path.resolve(targetPath);
+  try { canonical = fs.realpathSync(canonical); } catch {}
+  const lowerTarget = canonical.toLowerCase();
+  const ok = ALLOWED_ROOTS.some((root) => {
+    const lowerRoot = root.toLowerCase();
+    return lowerTarget === lowerRoot || lowerTarget.startsWith(lowerRoot + path.sep);
+  });
+  if (!ok) {
+    throw new Error(`Path "${targetPath}" is outside configured --allow-roots (${ALLOWED_ROOTS.join(', ')}).`);
+  }
+}
+
+function makePathsKey(paths) {
+  return paths
+    .map((p) => path.resolve(String(p)).toLowerCase())
+    .sort()
+    .join('\n');
+}
+
+function issueConfirmToken(paths) {
+  const now = Date.now();
+  for (const [k, v] of PENDING_CONFIRMATIONS.entries()) {
+    if (v.expiresAt <= now) PENDING_CONFIRMATIONS.delete(k);
+  }
+  const token = crypto.randomBytes(6).toString('hex');
+  PENDING_CONFIRMATIONS.set(token, {
+    pathsKey: makePathsKey(paths),
+    expiresAt: now + CONFIRM_TOKEN_TTL_MS
+  });
+  return token;
+}
+
+function consumeConfirmToken(token, paths) {
+  if (!token || typeof token !== 'string') return { valid: false, reason: 'Missing confirmToken. Run a dry-run preview first and pass the returned confirmToken to confirm recycling.' };
+  const rec = PENDING_CONFIRMATIONS.get(token.trim());
+  if (!rec) return { valid: false, reason: 'Invalid or already used confirmToken. Review the fresh preview below and confirm with the new confirmToken.' };
+  if (rec.expiresAt <= Date.now()) {
+    PENDING_CONFIRMATIONS.delete(token.trim());
+    return { valid: false, reason: 'confirmToken expired (>5 min). Review the fresh preview below and confirm with the new confirmToken.' };
+  }
+  if (rec.pathsKey !== makePathsKey(paths)) {
+    return { valid: false, reason: 'confirmToken does not match the requested paths. Review the fresh preview below and confirm with the new confirmToken.' };
+  }
+  PENDING_CONFIRMATIONS.delete(token.trim());
+  return { valid: true };
+}
 
 if (process.argv.includes('install-skills') || process.argv.includes('--install-skills')) {
   try {
@@ -92,6 +171,7 @@ if (process.argv.includes('install-skills') || process.argv.includes('--install-
     console.log('  /duplicates      - Group identical files with keep/safe markers');
     console.log('  /dev-caches      - Inspect build caches, AI models & package stores with rebuild hints');
     console.log('  /clean-junk      - Safe sweep of verified junk to Recycle Bin');
+    console.log('  /undo            - Restore the last recycled cleanup batch from Recycle Bin / Trash');
     console.log('  /vacumify        - Overview hub and command reference');
     console.log('\nTip: Use --target antigravity|claude|cursor|all to specify target IDEs.');
     process.exit(0);
@@ -225,7 +305,7 @@ const TOOLS = [
   {
     name: 'vacumify_recycle_items',
     description:
-      'Safely move specified files or folders into the OS Recycle Bin / System Trash. NEVER permanently deletes files, and blocks critical OS/system paths.',
+      'Safely move specified files or folders into the OS Recycle Bin / System Trash with server-enforced 2-step confirmation (NEVER permanently deletes, blocks critical OS paths, and enforces --allow-roots when set). First call returns a dry-run preview and a short-lived confirmToken; pass that confirmToken with dryRun: false to execute.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -236,10 +316,32 @@ const TOOLS = [
         },
         dryRun: {
           type: 'boolean',
-          description: 'If true, preview what would be recycled without moving any files (default: false).'
+          description: 'If true, preview what would be recycled and issue a 5-minute confirmToken without moving any files (default: false; note: calling without a valid confirmToken automatically falls back to a dry-run preview).'
+        },
+        confirmToken: {
+          type: 'string',
+          description: 'Single-use confirmation token returned by a dry-run preview for the exact same paths. Required on the server side to execute recycling.'
         }
       },
       required: ['paths']
+    }
+  },
+  {
+    name: 'vacumify_undo',
+    description:
+      'Restore files or folders from the most recent (or specified) Vacumify recycle batch back out of the OS Recycle Bin / System Trash to their original paths using ~/.vacumify/history.json.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        batchId: {
+          type: 'string',
+          description: 'Optional batchId from vacumify_recycle_items or vacumify_history (defaults to the most recent un-restored recycle batch).'
+        },
+        dryRun: {
+          type: 'boolean',
+          description: 'If true, preview which items would be restored without moving anything (default: false).'
+        }
+      }
     }
   }
 ];
@@ -325,6 +427,17 @@ const PROMPTS = [
         required: false
       }
     ]
+  },
+  {
+    name: 'undo',
+    description: 'Restore the last Vacumify cleanup batch from the OS Recycle Bin / System Trash.',
+    arguments: [
+      {
+        name: 'batchId',
+        description: 'Optional cleanup batchId (defaults to most recent batch).',
+        required: false
+      }
+    ]
   }
 ];
 
@@ -359,6 +472,7 @@ function resolveValidDir(inputPath) {
     throw new Error('Missing required "path" argument.');
   }
   const resolved = path.resolve(inputPath.trim());
+  assertPathAllowed(resolved);
   if (!fs.existsSync(resolved)) {
     throw new Error(`Directory not found: ${resolved}`);
   }
@@ -652,8 +766,52 @@ async function handleRecycleItems(args) {
   if (!Array.isArray(args.paths) || args.paths.length === 0) {
     throw new Error('Argument "paths" must be a non-empty array of absolute file/folder paths.');
   }
+  for (const p of args.paths) {
+    if (typeof p === 'string' && p.trim()) assertPathAllowed(p.trim());
+  }
+
   const dryRun = Boolean(args.dryRun);
-  return await scanner.recycleItems(args.paths, dryRun);
+  if (dryRun) {
+    const preview = await scanner.recycleItems(args.paths, true);
+    const confirmToken = issueConfirmToken(args.paths);
+    return {
+      ...preview,
+      requiresConfirmation: true,
+      confirmToken,
+      expiresInSeconds: Math.floor(CONFIRM_TOKEN_TTL_MS / 1000),
+      nextStep: 'Present this preview to the user. After approval, re-call vacumify_recycle_items with the same paths, dryRun: false, and this confirmToken.'
+    };
+  }
+
+  const check = consumeConfirmToken(args.confirmToken, args.paths);
+  if (!check.valid) {
+    const preview = await scanner.recycleItems(args.paths, true);
+    const confirmToken = issueConfirmToken(args.paths);
+    return {
+      ...preview,
+      requiresConfirmation: true,
+      enforcedDryRun: true,
+      reason: check.reason,
+      confirmToken,
+      expiresInSeconds: Math.floor(CONFIRM_TOKEN_TTL_MS / 1000),
+      nextStep: 'Server-side safety guard prevented unconfirmed deletion. Show this preview to the user and re-call with confirmToken once approved.'
+    };
+  }
+
+  const res = await scanner.recycleItems(args.paths, false);
+  return {
+    ...res,
+    confirmedWithToken: true,
+    undoHint: res.batchId
+      ? `Items are in your OS Recycle Bin / Trash. Call vacumify_undo({ batchId: "${res.batchId}" }) to restore them.`
+      : undefined
+  };
+}
+
+async function handleUndo(args) {
+  const batchId = typeof args.batchId === 'string' && args.batchId.trim() ? args.batchId.trim() : null;
+  const dryRun = Boolean(args.dryRun);
+  return await scanner.undoLastCleanup({ batchId, dryRun });
 }
 
 async function handleCleanTemp(args) {
@@ -788,6 +946,23 @@ function getPromptResponse(name, args = {}) {
         ]
       };
     }
+    case 'undo': {
+      const batchClause = args.batchId ? ` with \`batchId: "${args.batchId}"\`` : '';
+      return {
+        description: 'Restore the last Vacumify recycle batch from OS Recycle Bin / Trash.',
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text:
+                `Preview restoring the last cleanup batch using \`vacumify_undo\` (${batchClause ? batchClause.trim() + ', ' : ''}\`dryRun: true\`). ` +
+                'Show the user which paths will be restored, and once confirmed, call `vacumify_undo` with `dryRun: false`.'
+            }
+          }
+        ]
+      };
+    }
     default:
       return null;
   }
@@ -841,6 +1016,8 @@ async function handleRequest(msg) {
             data = await handleGetSafeJunk(args);
           } else if (toolName === 'vacumify_recycle_items') {
             data = await handleRecycleItems(args);
+          } else if (toolName === 'vacumify_undo') {
+            data = await handleUndo(args);
           } else if (toolName === 'vacumify_clean_temp') {
             data = await handleCleanTemp(args);
           } else {

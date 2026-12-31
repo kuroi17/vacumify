@@ -18,8 +18,9 @@ Central command center for Vacumify storage cleaning and disk auditing tools.
 - `/large` (or `/large-files`): Identify massive files (100 MB+) eating up storage.
 - `/duplicates`: Find identical duplicate files and separate original files from safe-to-delete copies.
 - `/dev-caches`: Audit project caches (`node_modules`, `.next`, `.nuxt`, `.turbo`, `target`, `bin`, `obj`, `.venv`), global package stores (`npm`, `pnpm`, `Bun`, `uv`, `Gradle`, `NuGet`, `Cargo`, `Go`), local AI/LLM models (Ollama, Hugging Face, LM Studio), and Docker/WSL2 virtual disks with rebuild hints.
-- `/clean-junk`: Safely recycle confirmed zero-risk junk directly to the OS Recycle Bin / System Trash.
+- `/clean-junk`: Safely recycle confirmed zero-risk junk directly to the OS Recycle Bin / System Trash (server-enforced 2-step `confirmToken`).
 - `/clean-temp`: Safely purge stale OS and AppData Temp files older than 48 hours.
+- `/undo`: Restore the last recycled cleanup batch straight back out of the OS Recycle Bin / System Trash.
 
 You can also call `vacumify_history` to review recent cleanup batches and lifetime space reclaimed.
 

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.VisualBasic.FileIO;
@@ -13,8 +14,12 @@ public static class McpServer
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static void Run()
+    private static List<string> _allowedRoots = [];
+    private static readonly Dictionary<string, (string PathsKey, DateTime ExpiresUtc)> PendingConfirmations = new(StringComparer.Ordinal);
+
+    public static void Run(string[]? cliArgs = null)
     {
+        _allowedRoots = ParseAllowedRoots(cliArgs ?? []);
         SynchronizationContext.SetSynchronizationContext(null);
         Console.Error.WriteLine("[Vacumify MCP] Server started on stdio. Listening for JSON-RPC messages...");
 
@@ -98,7 +103,7 @@ public static class McpServer
                 ["serverInfo"] = new JsonObject
                 {
                     ["name"] = "vacumify",
-                    ["version"] = "1.3.0"
+                    ["version"] = "1.4.0"
                 }
             }
         };
@@ -267,7 +272,7 @@ public static class McpServer
             new JsonObject
             {
                 ["name"] = "vacumify_recycle_items",
-                ["description"] = "Safely moves specified files or folders to the Windows Recycle Bin (restorable, never permanently wiped). System protected paths are guarded.",
+                ["description"] = "Safely moves specified files or folders to the Windows Recycle Bin with server-enforced 2-step confirmation (restorable, never permanently wiped, respects --allow-roots). First call returns a dry-run preview and a short-lived confirmToken; pass confirmToken with dryRun: false to execute.",
                 ["inputSchema"] = new JsonObject
                 {
                     ["type"] = "object",
@@ -282,10 +287,37 @@ public static class McpServer
                         ["dryRun"] = new JsonObject
                         {
                             ["type"] = "boolean",
-                            ["description"] = "If true, simulates the action without moving anything (defaults to false)"
+                            ["description"] = "If true, previews the action and returns a 5-minute confirmToken without moving anything (default: false; calling without a valid confirmToken automatically previews)."
+                        },
+                        ["confirmToken"] = new JsonObject
+                        {
+                            ["type"] = "string",
+                            ["description"] = "Single-use confirmation token returned by a dry-run preview for the exact same paths."
                         }
                     },
                     ["required"] = new JsonArray { "paths" }
+                }
+            },
+            new JsonObject
+            {
+                ["name"] = "vacumify_undo",
+                ["description"] = "Restores files or folders from the most recent (or specified) Vacumify recycle batch back out of the Windows Recycle Bin using ~/.vacumify/history.json.",
+                ["inputSchema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["batchId"] = new JsonObject
+                        {
+                            ["type"] = "string",
+                            ["description"] = "Optional batchId from vacumify_recycle_items or vacumify_history (defaults to most recent un-restored batch)"
+                        },
+                        ["dryRun"] = new JsonObject
+                        {
+                            ["type"] = "boolean",
+                            ["description"] = "If true, previews which items would be restored without moving anything (default: false)"
+                        }
+                    }
                 }
             }
         };
@@ -464,6 +496,7 @@ public static class McpServer
                 "vacumify_history" => ExecuteHistory(arguments),
                 "vacumify_get_safe_junk" => ExecuteGetSafeJunk(arguments),
                 "vacumify_recycle_items" => ExecuteRecycleItems(arguments),
+                "vacumify_undo" => ExecuteUndo(arguments),
                 "vacumify_clean_temp" => ExecuteCleanTemp(arguments),
                 _ => throw new InvalidOperationException($"Unknown tool: {toolName}")
             };
@@ -515,6 +548,7 @@ public static class McpServer
         {
             return $"Directory does not exist: '{path}'";
         }
+        AssertPathAllowed(path);
 
         int forgottenDays = args.TryGetProperty("forgottenDays", out var fd) && fd.TryGetInt32(out var fdv) ? Math.Max(1, fdv) : 90;
         long minLargeBytes = args.TryGetProperty("minLargeFileBytes", out var mlb) && mlb.TryGetInt64(out var mlbv) ? Math.Max(0, mlbv) : 100L * 1024 * 1024;
@@ -646,6 +680,7 @@ public static class McpServer
         {
             return $"Directory does not exist: '{path}'";
         }
+        AssertPathAllowed(path);
 
         int olderThanDays = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("olderThanDays", out var otd) && otd.TryGetInt32(out var otdv) ? Math.Max(0, otdv) : 0;
 
@@ -711,6 +746,7 @@ public static class McpServer
         {
             return $"Directory does not exist: '{path}'";
         }
+        AssertPathAllowed(path);
 
         var options = new ScanOptions(
             IncludeHiddenCaches: false,
@@ -768,6 +804,78 @@ public static class McpServer
         return response.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    private static List<string> ParseAllowedRoots(string[] cliArgs)
+    {
+        var raw = new List<string>();
+        for (int i = 0; i < cliArgs.Length; i++)
+        {
+            if (string.Equals(cliArgs[i], "--allow-roots", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+            {
+                raw.AddRange(cliArgs[++i].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            }
+            else if (cliArgs[i].StartsWith("--allow-roots=", StringComparison.OrdinalIgnoreCase))
+            {
+                raw.AddRange(cliArgs[i]["--allow-roots=".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            }
+        }
+        string? envRoots = Environment.GetEnvironmentVariable("VACUMIFY_ALLOW_ROOTS");
+        if (!string.IsNullOrWhiteSpace(envRoots))
+        {
+            raw.AddRange(envRoots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+
+        return raw
+            .Select(r => Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static void AssertPathAllowed(string targetPath)
+    {
+        if (_allowedRoots.Count == 0) return;
+        string full = Path.GetFullPath(targetPath).TrimEnd(Path.DirectorySeparatorChar);
+        bool ok = _allowedRoots.Any(root =>
+            string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ||
+            full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        if (!ok)
+        {
+            throw new InvalidOperationException($"Path '{targetPath}' is outside configured --allow-roots ({string.Join(", ", _allowedRoots)}).");
+        }
+    }
+
+    private static string MakePathsKey(IEnumerable<string> paths) =>
+        string.Join("\n", paths.Select(p => Path.GetFullPath(p).ToLowerInvariant()).OrderBy(p => p, StringComparer.Ordinal));
+
+    private static string IssueConfirmToken(IEnumerable<string> paths)
+    {
+        DateTime now = DateTime.UtcNow;
+        foreach (var expired in PendingConfirmations.Where(kv => kv.Value.ExpiresUtc <= now).Select(kv => kv.Key).ToList())
+        {
+            PendingConfirmations.Remove(expired);
+        }
+        string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+        PendingConfirmations[token] = (MakePathsKey(paths), now.AddMinutes(5));
+        return token;
+    }
+
+    private static (bool Valid, string? Reason) ConsumeConfirmToken(string? token, IEnumerable<string> paths)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            return (false, "Missing confirmToken. Review the preview below and re-call with confirmToken once approved.");
+        string key = token.Trim();
+        if (!PendingConfirmations.TryGetValue(key, out var rec))
+            return (false, "Invalid or already used confirmToken. Review the fresh preview below and confirm with the new confirmToken.");
+        if (rec.ExpiresUtc <= DateTime.UtcNow)
+        {
+            PendingConfirmations.Remove(key);
+            return (false, "confirmToken expired (>5 min). Review the fresh preview below and confirm with the new confirmToken.");
+        }
+        if (!string.Equals(rec.PathsKey, MakePathsKey(paths), StringComparison.Ordinal))
+            return (false, "confirmToken does not match the requested paths. Review the fresh preview below.");
+        PendingConfirmations.Remove(key);
+        return (true, null);
+    }
+
     private static string ExecuteRecycleItems(JsonElement args)
     {
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("paths", out var pathsProp) || pathsProp.ValueKind != JsonValueKind.Array)
@@ -776,7 +884,23 @@ public static class McpServer
         }
 
         bool dryRun = args.TryGetProperty("dryRun", out var dr) && dr.GetBoolean();
+        string? confirmToken = args.TryGetProperty("confirmToken", out var ct) ? ct.GetString() : null;
         var paths = pathsProp.EnumerateArray().Select(p => p.GetString()).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!).ToList();
+
+        foreach (var p in paths) AssertPathAllowed(p);
+
+        bool enforcedDryRun = false;
+        string? enforceReason = null;
+        if (!dryRun)
+        {
+            var check = ConsumeConfirmToken(confirmToken, paths);
+            if (!check.Valid)
+            {
+                dryRun = true;
+                enforcedDryRun = true;
+                enforceReason = check.Reason;
+            }
+        }
 
         int recycled = 0, failed = 0, protectedSkipped = 0;
         long recycledBytes = 0;
@@ -833,6 +957,12 @@ public static class McpServer
             }
         }
 
+        string? batchId = null;
+        if (!dryRun && recycled > 0)
+        {
+            batchId = Scanner.RecordCleanupHistory("recycle", recycled, recycledBytes, recycledList);
+        }
+
         var res = new JsonObject
         {
             ["dryRun"] = dryRun,
@@ -844,7 +974,45 @@ public static class McpServer
             ["recycledPaths"] = new JsonArray(recycledList.Take(50).Select(p => (JsonNode)p).ToArray())
         };
 
+        if (dryRun)
+        {
+            res["requiresConfirmation"] = true;
+            if (enforcedDryRun)
+            {
+                res["enforcedDryRun"] = true;
+                res["reason"] = enforceReason;
+            }
+            res["confirmToken"] = IssueConfirmToken(paths);
+            res["expiresInSeconds"] = 300;
+        }
+        else
+        {
+            res["confirmedWithToken"] = true;
+            if (batchId is not null) res["batchId"] = batchId;
+        }
+
         return res.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string ExecuteUndo(JsonElement args)
+    {
+        string? batchId = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("batchId", out var b) ? b.GetString() : null;
+        bool dryRun = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("dryRun", out var dr) && dr.GetBoolean();
+
+        var res = Scanner.UndoLastCleanup(batchId, dryRun);
+        var json = new JsonObject
+        {
+            ["ok"] = res.Ok,
+            ["dryRun"] = res.DryRun,
+            ["batchId"] = res.BatchId,
+            ["restoredCount"] = res.RestoredCount,
+            ["alreadyExistsCount"] = res.AlreadyExistsCount,
+            ["failedCount"] = res.FailedCount,
+            ["restoredPaths"] = new JsonArray(res.RestoredPaths.Take(50).Select(p => (JsonNode)p).ToArray()),
+            ["failedPaths"] = new JsonArray(res.FailedPaths.Take(20).Select(p => (JsonNode)p).ToArray())
+        };
+        if (!string.IsNullOrWhiteSpace(res.Error)) json["error"] = res.Error;
+        return json.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
     private static string ExecuteCleanTemp(JsonElement args)
@@ -888,6 +1056,7 @@ public static class McpServer
         {
             return $"Directory does not exist: '{path}'";
         }
+        AssertPathAllowed(path);
         int limit = args.TryGetProperty("limit", out var lm) && lm.TryGetInt32(out var lmv) ? Math.Clamp(lmv, 1, 50) : 15;
         var folders = Scanner.GetDiskUsage(path, limit);
         long totalBytes = folders.Sum(f => f.Size);
